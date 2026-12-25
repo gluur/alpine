@@ -1,0 +1,33 @@
+#!/bin/sh
+# Optional. The server installs Tailscale and copies this file to /etc/init.d.
+daemon=/usr/sbin/tailscaled
+pid=/run/tailscaled.pid
+if [ ! -x $daemon ] || [ ! -x /usr/bin/tailscale ]; then
+	echo "tailscale is not installed" >&2
+	exit 1
+fi
+case "$1" in
+start)
+	limit=512
+	[ ! -s /etc/kvm/GOMEMLIMIT ] || limit=$(cat /etc/kvm/GOMEMLIMIT)
+	mkdir -p /var/lib/tailscale /run/tailscale
+	GOMEMLIMIT=${limit}MiB start-stop-daemon -S -b -m -q -p $pid -x $daemon -- \
+		--state=/var/lib/tailscale/tailscaled.state \
+		--socket=/run/tailscale/tailscaled.sock --port=41641 || exit 1
+	sleep 5
+	tailscale set --accept-dns=false
+	;;
+stop)
+	start-stop-daemon -K -p $pid -x $daemon
+	rm -f $pid
+	$daemon --cleanup > /dev/null 2>&1
+	;;
+restart | reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "usage: $0 start|stop|restart" >&2
+	exit 1
+	;;
+esac

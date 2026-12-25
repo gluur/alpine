@@ -1,0 +1,55 @@
+#!/bin/sh
+# Loads the vendor's kernel modules, in the vendor's order (S00kmod, S25wifimod).
+. /usr/lib/gluur/common.sh
+failed=0
+
+load() { # name, parameters
+	[ ! -d "/sys/module/$(echo "$1" | tr - _)" ] || return 0
+	file=$(module_file "$1")
+	shift
+	insmod "$file" "$@" || { echo "cannot load $file" >&2; failed=$((failed + 1)); }
+}
+
+case "${1:-}" in
+start)
+	load soph_sys
+	load soph_base
+	load soph_rtos_cmdqu
+	load soph_fast_image
+	# Our kernel's module needs this, or it uses GPIO 353 as the reset of a
+	# sensor and makes no /proc/lt_int. The stock module has no such parameter.
+	if module_has_parameter "$(module_file soph_mipi_rx)" lt_int; then
+		load soph_mipi_rx lt_int=1
+	else
+		load soph_mipi_rx
+	fi
+	load soph_snsr_i2c
+	load soph_vi
+	load soph_vpss
+	load soph_dwa
+	load soph_vo
+	load soph_rgn
+	load soph_wdt
+	load soph_clock_cooling
+	load soph_tpu
+	load soph_vcodec
+	load soph_jpeg
+	load soph_vc_driver MaxVencChnNum=9 MaxVdecChnNum=9
+	load soph_rtc
+	load soph_ive
+	load soph_mon
+	load soph_pwm
+	load soph_wiegand
+	;;
+wifi)
+	load cfg80211
+	load aic8800_bsp
+	load aic8800_fdrv
+	load 8733bs
+	;;
+*)
+	echo "usage: $0 start|wifi" >&2
+	exit 2
+	;;
+esac
+[ "$failed" = 0 ]

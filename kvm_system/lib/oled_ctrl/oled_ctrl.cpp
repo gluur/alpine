@@ -419,7 +419,7 @@ void OLED_ShowLogo()
 		if(use_file){
 			oled_write_register(OLED_DATA, logo_data[i]);
 		} else {
-			oled_write_register(OLED_DATA, oled_sipeed_logo[i]);
+			oled_write_register(OLED_DATA, oled_small_logo[i]);
 		}
 	}
 }

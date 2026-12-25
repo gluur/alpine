@@ -1,0 +1,58 @@
+# Hardware that this repository touches
+
+Nothing here is new: every access below is one that the stock system makes too.
+
+> **Sensitive.** `board` drives **GPIO 503** (power button), **505** (reset
+> button; an input on alpha boards) and **451** (reset of the HDMI receiver, set to 1 on beta *and* pcie), at
+> every start, as `S15kvmhwd` does. Nothing touches I2C 0x50 or 0x56, or the
+> registers 0x0300116C to 0x03001190.
+
+`kvm_system` writes to the display on I2C and to nothing else; see
+[kvm_system/README.md](kvm_system/README.md).
+
+## `/usr/lib/gluur/board`
+
+The board type is in `/etc/kvm/hw`. "beta" is the Cube and the Lite.
+
+| Register | Value | alpha | beta, pcie | detection |
+|---|---|---|---|---|
+| 0x0300103C, 0x03001050, 0x0300105C, 0x03001060, 0x03001054, 0x03001058 | 3 (GPIO) | yes | yes | yes |
+| 0x03001068, 0x03001064 | 6 (UART1) | yes | yes | |
+| 0x03001070, 0x03001074 | 2 (UART2) | yes | yes | |
+| 0x030010D0, 0x030010DC | 2 (I2C1) | yes | | yes |
+| 0x030010D4 | 3 (GPIO) | yes | | yes |
+| 0x030010D0, D4, D8, DC, E0, E4 | 0 (SDIO) | | yes | |
+| 0x0300104C | 3 (GPIO) | | | yes |
+
+| GPIO | Use | alpha | beta, pcie | detection |
+|---|---|---|---|---|
+| 371 | display reset | out, 1 | | out, 1, then released if not alpha |
+| 502 | display reset | | out, 1 | out, 1 if not alpha |
+| 504 | power LED | in | in | |
+| **503** | power button | out | out | |
+| **505** | alpha: disk LED; others: reset button | in | out | |
+| 507 | reset button | out | | |
+| **451** | HDMI receiver reset | | out, 1 | |
+| 506 | Wi-Fi enable | | | out, 0; then 1 and released if not alpha |
+
+Detection runs only if `/etc/kvm/hw` or `/etc/kvm/hdmi_version` is missing. On
+an alpha board that is every start, because `hdmi_version` is never written
+there. It reads (`i2cdetect -r`, one byte) bus 1 at 0x3D, bus 5 at 0x3C, and
+bus 4 at 0x2C, 0x2B and 0x44. When it finds a PCIe card it restarts the
+board once, as upstream does.
+
+## Others
+
+- `usb-gadget`: `/proc/cviusb/otg_role`; `restart_phy` rebinds `4340000.usb`.
+- `kmod`: loads the modules. `soph_mipi_rx` gets `lt_int=1` if it has that
+  parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
+- `fs`: may grow partition 2 and create partition 3 of `/dev/mmcblk0`.
+- `/dev/watchdog` is not used.
+
+## Left out on purpose
+
+The stock image's `S02config` writes 3 to 0x0300116C and 5 to 0x0300118C (the
+other way round with `/boot/alpha`). These are pin selects of the video input.
+Our server sets all ten itself since commit 7dd9e38, **so an older server gets
+no picture on this system.** `S00pmu` and `S04fb` of the image are for other
+boards with the same chip.

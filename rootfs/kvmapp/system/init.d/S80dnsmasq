@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs only if the owner installed dnsmasq and wrote /etc/dnsmasq.conf.
+[ -x /usr/sbin/dnsmasq ] && [ -f /etc/dnsmasq.conf ] || exit 0
+pid=/run/dnsmasq.pid
+case "$1" in
+start) start-stop-daemon -S -p $pid -x /usr/sbin/dnsmasq -- --pid-file=$pid ;;
+stop) start-stop-daemon -K -q -p $pid -x /usr/sbin/dnsmasq ;;
+restart | reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "usage: $0 start|stop|restart" >&2
+	exit 1
+	;;
+esac

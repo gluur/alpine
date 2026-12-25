@@ -1,0 +1,3 @@
+#!/bin/sh
+# Called by the server.
+exec /usr/lib/gluur/ssh "$@"

@@ -1,0 +1,48 @@
+#!/sbin/openrc-run
+description="Gluur server and kvm_system"
+description_restart="Restart both"
+
+: "${server:=/kvmapp/server/NanoKVM-Server}"
+: "${helper:=/kvmapp/kvm_system/kvm_system}"
+server_pid=/run/gluur-server.pid
+helper_pid=/run/gluur-kvm_system.pid
+# The server gets 20 seconds to let go of the video hardware.
+retry=INT/20/TERM/5/KILL/2
+
+depend() {
+	need gluur-fs gluur-kmod gluur-board
+	after gluur-usb gluur-eth gluur-ssh
+	use logger
+}
+
+start_pre() {
+	/usr/lib/gluur/server-prepare || ewarn "Video may not work"
+	return 0
+}
+
+start() {
+	if [ -x "$helper" ]; then
+		ebegin "Starting kvm_system"
+		start-stop-daemon --start --background --make-pidfile --pidfile $helper_pid \
+			--exec "$helper"
+		eend $? || return 1
+	fi
+	ebegin "Starting the server"
+	# The server looks for "web" beside its own file.
+	start-stop-daemon --start --background --make-pidfile --pidfile $server_pid \
+		--chdir "${server%/*}" \
+		--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
+		--exec "$server"
+	eend $?
+}
+
+stop() {
+	# The server first: it owns the video hardware.
+	ebegin "Stopping the server"
+	start-stop-daemon --stop --pidfile $server_pid --exec "$server" --retry $retry --progress
+	eend $? || return 1
+	[ -x "$helper" ] || return 0
+	ebegin "Stopping kvm_system"
+	start-stop-daemon --stop --pidfile $helper_pid --exec "$helper" --retry $retry
+	eend $?
+}

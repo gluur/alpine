@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+description="Ethernet"
+
+depend() {
+	need gluur-fs gluur-identity
+	after gluur-board bootmisc
+	provide net
+}
+
+start() {
+	ebegin "Starting Ethernet"
+	/usr/lib/gluur/eth start
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping the DHCP client"
+	/usr/lib/gluur/eth stop
+	eend $?
+}

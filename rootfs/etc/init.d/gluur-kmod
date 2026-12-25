@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Vendor kernel modules for video"
+
+depend() {
+	need localmount
+	after modules bootmisc
+}
+
+start() {
+	ebegin "Loading the video modules"
+	/usr/lib/gluur/kmod start
+	eend $?
+}

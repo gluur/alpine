@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+description="/boot, /data, configfs and name servers of the KVM"
+
+depend() {
+	need localmount
+	after bootmisc sysfs
+	before gluur-kmod
+}
+
+start() {
+	ebegin "Preparing the KVM's file systems"
+	/usr/lib/gluur/fs start
+	eend $?
+}
+
+stop() {
+	ebegin "Unmounting /data and /boot"
+	/usr/lib/gluur/fs stop
+	eend $?
+}

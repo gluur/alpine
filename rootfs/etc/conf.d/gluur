@@ -1,0 +1,15 @@
+# Settings of the server, see its README.
+
+# Encoder: our own firmware
+export KVM_ENCODER_HEIGHT_PAD=1
+export KVM_H264_MINQP=20
+export KVM_H264_MINIQP=16
+# Clear video memory that a crashed server left behind
+export KVM_RESET_STALE_POOLS=1
+# WebRTC: the crypto engine (nk_srtp.ko), and one send call per picture
+export KVM_SRTP_HW=1
+export KVM_VIDEO_BATCH=1
+# If a viewer gets nothing for 2 s, write a processor profile here
+export KVM_STALL_PROFILE=/tmp
+
+unset LD_LIBRARY_PATH

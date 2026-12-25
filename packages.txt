@@ -1,0 +1,14 @@
+alpine-base
+avahi
+busybox-extras
+ca-certificates-bundle
+e2fsprogs-extra
+exfatprogs
+hostapd
+i2c-tools
+iptables
+openssh-keygen
+openssh-server
+openssh-sftp-server
+parted
+wpa_supplicant

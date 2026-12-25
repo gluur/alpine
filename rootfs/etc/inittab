@@ -1,0 +1,11 @@
+# BusyBox init. The server may add a line for /swapfile that BusyBox cannot
+# use; gluur-fs switches that swap file on.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+# The serial console. Root cannot log in here until it has a password.
+console::respawn:/sbin/getty -L 0 console vt100
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

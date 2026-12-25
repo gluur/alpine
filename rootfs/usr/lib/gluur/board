@@ -1,0 +1,182 @@
+#!/bin/sh
+# Finds the board type and sets up its pins (S15kvmhwd Rev2.5). The registers,
+# GPIOs and bus addresses, and their order, are upstream's; HARDWARE.md lists
+# them. Two findings are kept in /etc/kvm: hw (alpha, beta or pcie) and
+# hdmi_version.
+. /usr/lib/gluur/common.sh
+GPIO=/sys/class/gpio
+CONF=/etc/kvm
+
+ALPHA_OLED_RST=371
+BETA_OLED_RST=502
+WIFI_EN=506
+PWR_KEY=503
+PWR_LED=504
+ALPHA_HDD_LED=505
+ALPHA_RST_KEY=507
+BETA_RST_KEY=505
+PCIE_HDMI_RST=451
+
+pin() { devmem "$1" 32 "$2"; }
+gpio_export() { [ -e "$GPIO/gpio$1" ] || put "$1" "$GPIO/export"; }
+gpio_dir() { put "$2" "$GPIO/gpio$1/direction"; }
+gpio_set() { put "$2" "$GPIO/gpio$1/value"; }
+answers() { # bus, address: a read-only probe
+	i2cdetect -ry "$1" "0x$2" "0x$2" | grep -qw "$2"
+}
+
+front_panel_pins() {
+	pin 0x0300103C 0x3 # GPIOA15
+	pin 0x03001050 0x3 # GPIOA22
+	pin 0x0300105C 0x3 # GPIOA23
+	pin 0x03001060 0x3 # GPIOA24
+	pin 0x03001054 0x3 # GPIOA25
+	pin 0x03001058 0x3 # GPIOA27
+}
+
+alpha_oled_pins() {
+	pin 0x030010D0 0x2 # I2C1_SCL
+	pin 0x030010DC 0x2 # I2C1_SDA
+	pin 0x030010D4 0x3 # OLED_RST
+}
+
+uart_pins() {
+	pin 0x03001068 0x6 # GPIOA18 UART1 RX
+	pin 0x03001064 0x6 # GPIOA19 UART1 TX
+	pin 0x03001070 0x2 # GPIOA28 UART2 TX
+	pin 0x03001074 0x2 # GPIOA29 UART2 RX
+}
+
+unload_i2c_gpio() {
+	rmmod "$(module_file i2c-gpio)" 2> /dev/null
+	rmmod "$(module_file i2c-algo-bit)" 2> /dev/null
+}
+
+load_i2c_gpio() { # bus 5
+	insmod "$(module_file i2c-algo-bit)"
+	insmod "$(module_file i2c-gpio)"
+}
+
+oled_on() {
+	gpio_export "$1"
+	gpio_dir "$1" out
+	gpio_set "$1" 1
+}
+
+init_alpha() {
+	alpha_oled_pins
+	front_panel_pins
+	uart_pins
+	oled_on $ALPHA_OLED_RST
+	gpio_export $PWR_LED
+	gpio_export $ALPHA_HDD_LED
+	gpio_export $PWR_KEY
+	gpio_export $ALPHA_RST_KEY
+	gpio_dir $PWR_LED in
+	gpio_dir $ALPHA_HDD_LED in
+	gpio_dir $PWR_KEY out
+	gpio_dir $ALPHA_RST_KEY out
+	unload_i2c_gpio
+}
+
+init_beta_pcie() {
+	front_panel_pins
+	pin 0x030010E4 0x0 # SDIO CLK
+	pin 0x030010E0 0x0 # SDIO CMD
+	pin 0x030010DC 0x0 # SDIO D0
+	pin 0x030010D8 0x0 # SDIO D1
+	pin 0x030010D4 0x0 # SDIO D2
+	pin 0x030010D0 0x0 # SDIO D3
+	uart_pins
+	oled_on $BETA_OLED_RST
+	gpio_export $PWR_LED
+	gpio_export $PWR_KEY
+	gpio_export $BETA_RST_KEY
+	gpio_export $PCIE_HDMI_RST
+	gpio_dir $PWR_LED in
+	gpio_dir $PWR_KEY out
+	gpio_dir $BETA_RST_KEY out
+	gpio_dir $PCIE_HDMI_RST out
+	gpio_set $PCIE_HDMI_RST 1
+	unload_i2c_gpio
+	load_i2c_gpio
+}
+
+detect_hdmi() {
+	if answers 4 2c; then
+		version=c
+	elif answers 4 2b; then
+		if answers 4 44; then version=ux; else version=d; fi
+	else
+		version=ue
+	fi
+	put $version "$CONF/hdmi_version"
+}
+
+detect() {
+	[ -e "$CONF/hdmi_version" ] || rm -f "$CONF/hw"
+	if [ -e "$CONF/hw" ]; then
+		sync
+		return
+	fi
+	mkdir -p "$CONF"
+	pin 0x0300104C 0x3 # GPIOA26, Wi-Fi enable
+	gpio_export $WIFI_EN
+	gpio_dir $WIFI_EN out
+	gpio_set $WIFI_EN 0
+	front_panel_pins
+	alpha_oled_pins
+	oled_on $ALPHA_OLED_RST
+
+	if answers 1 3d; then
+		put alpha "$CONF/hw"
+		sync
+		return
+	fi
+
+	put $ALPHA_OLED_RST "$GPIO/unexport"
+	oled_on $BETA_OLED_RST
+	unload_i2c_gpio
+	load_i2c_gpio
+	detect_hdmi
+	if answers 5 3c; then
+		put pcie "$CONF/hw"
+		sync
+		echo "found a PCIe card; restarting once"
+		reboot
+	else
+		put beta "$CONF/hw"
+		sync
+	fi
+	gpio_set $WIFI_EN 1
+	put $WIFI_EN "$GPIO/unexport"
+	sync
+}
+
+init() {
+	hw=$(first_line "$CONF/hw")
+	echo "board: ${hw:-unknown}"
+	case "$hw" in
+	alpha) init_alpha ;;
+	beta | pcie) init_beta_pcie ;;
+	*) return 1 ;;
+	esac
+}
+
+case "${1:-}" in
+start)
+	detect
+	init
+	;;
+re-detect)
+	rm -f "$CONF/hw"
+	detect
+	init
+	;;
+re-init) init ;;
+get_hdmi_version) detect_hdmi ;;
+*)
+	echo "usage: $0 start|re-detect|re-init|get_hdmi_version" >&2
+	exit 2
+	;;
+esac

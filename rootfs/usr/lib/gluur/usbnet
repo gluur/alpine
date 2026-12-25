@@ -1,0 +1,31 @@
+#!/bin/sh
+# Our side of the USB network adapter (/boot/usb.rndis0): address and a DHCP
+# server for the host (S30rndis and S10uuid of the image).
+. /usr/lib/gluur/common.sh
+
+case "${1:-}" in
+start)
+	[ -e "/boot/usb.rndis0" ] && [ -e "/sys/class/net/usb0" ] || exit 0
+	mac=$(first_line "/boot/usb.rndis0.mac")
+	if is_mac "$mac"; then
+		ip link set usb0 down
+		ip link set usb0 address "$mac"
+	fi
+	ip link set usb0 up
+	[ ! -e "/boot/rndis.nodhcpd" ] || exit 0
+	net=$(first_line "/boot/rndis.ipv4_prefix")
+	net=${net:-$(private_net)}
+	udhcpd_conf usb0 "$net" > "/etc/udhcpd.usb0.conf"
+	mkdir -p "/var/lib/misc"
+	: >> "/var/lib/misc/udhcpd.usb0.leases"
+	ip addr add "$net.1/24" dev usb0
+	udhcpd -S "/etc/udhcpd.usb0.conf"
+	;;
+stop)
+	kill_pidfile "/run/udhcpd.usb0.pid"
+	;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac

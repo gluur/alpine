@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+description="Wi-Fi, on boards that have it"
+
+depend() {
+	need gluur-fs gluur-board
+	# The server does not wait for a card that may not be there.
+	after gluur gluur-eth
+}
+
+start() {
+	/usr/lib/gluur/kmod wifi
+	local i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 5 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		einfo "No Wi-Fi card"
+		return 0
+	fi
+	ebegin "Starting Wi-Fi"
+	/etc/init.d/S30wifi start
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping Wi-Fi"
+	/etc/init.d/S30wifi stop
+	eend $?
+}

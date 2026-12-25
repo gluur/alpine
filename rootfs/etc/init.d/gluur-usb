@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+description="USB keyboard, mice, network and disk for the host"
+
+depend() {
+	need gluur-fs gluur-kmod
+	after gluur-identity
+}
+
+start() {
+	ebegin "Starting the USB gadget"
+	# The content of this file is the mode that the web page chose.
+	/etc/init.d/S03usbdev start
+	eend $? || return 1
+	/usr/lib/gluur/usbnet start || ewarn "no USB network"
+	return 0
+}
+
+stop() {
+	ebegin "Stopping the USB gadget"
+	/usr/lib/gluur/usbnet stop
+	/etc/init.d/S03usbdev stop
+	eend 0
+}

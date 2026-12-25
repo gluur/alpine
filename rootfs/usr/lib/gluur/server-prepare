@@ -1,0 +1,50 @@
+#!/bin/sh
+# What has to be in place before kvm_system and the server start (S95nanokvm,
+# and the state files that kvm_system's migration used to make).
+. /usr/lib/gluur/common.sh
+STATE=/kvmapp/kvm
+WEB=/kvmapp/server/web
+
+mkdir -p "$STATE" "/etc/kvm"
+default() { [ -s "$STATE/$1" ] || put "$2" "$STATE/$1"; }
+default now_fps 0
+default fps 30
+default qlty 2000
+default type h264
+default state 0
+default width 0
+default height 0
+[ -e "/etc/kvm/frame_detact" ] || : > "/etc/kvm/frame_detact"
+[ ! -f "/mnt/data/sensor_cfg.ini.LT" ] || cp "/mnt/data/sensor_cfg.ini.LT" "/mnt/data/sensor_cfg.ini"
+
+# The owner's icon, for a web page that has one to replace.
+if [ -f "/boot/logo.ico" ]; then
+	if [ -f "$WEB/sipeed.ico" ] && [ ! -f "$WEB/original.ico" ]; then
+		mv "$WEB/sipeed.ico" "$WEB/original.ico"
+		cp "/boot/logo.ico" "$WEB/sipeed.ico"
+	fi
+elif [ -f "$WEB/original.ico" ]; then
+	mv "$WEB/original.ico" "$WEB/sipeed.ico"
+fi
+
+# With the default policy (accept) only the last rule has an effect.
+rule() { iptables -C "$@" 2> /dev/null || iptables -A "$@" 2> /dev/null; }
+if command -v iptables > /dev/null; then
+	rule INPUT -i eth0 -p tcp --dport 80 -m state --state NEW,ESTABLISHED -j ACCEPT
+	rule OUTPUT -o eth0 -p tcp --sport 80 -m state --state ESTABLISHED -j ACCEPT
+	rule INPUT -i eth0 -p tcp --sport 22 -m state --state NEW,ESTABLISHED -j ACCEPT
+	rule OUTPUT -o eth0 -p tcp --dport 22 -m state --state ESTABLISHED -j ACCEPT
+	rule OUTPUT -o eth0 -p tcp --sport 8000 -m state --state ESTABLISHED -j DROP
+fi
+
+# Our driver for the crypto engine. Without it the server encrypts in software.
+if [ ! -e "/dev/nk-srtp" ]; then
+	srtp=$(module_file nk_srtp)
+	[ -e "$srtp" ] || srtp=/kvmapp/server/nk_srtp.ko
+	insmod "$srtp" || echo "nk_srtp not loaded; encrypting in software" >&2
+fi
+
+ok=0
+mountpoint -q "/sys/kernel/config" || { echo "configfs is not mounted" >&2; ok=1; }
+[ -s "/usr/share/fw_vcodec/coda980.bin" ] || { echo "no encoder firmware in /usr/share/fw_vcodec" >&2; ok=1; }
+exit $ok

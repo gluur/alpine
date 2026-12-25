@@ -1,0 +1,14 @@
+#!/bin/sh
+# resolv INTERFACE < lines   sets the name servers learned on one interface
+#
+# /etc/resolv.conf is a link into RAM. With /boot/resolv.conf the owner chose
+# the servers, and those of DHCP go to /etc/resolv.conf.dhcp, where the server
+# looks for them.
+. /usr/lib/gluur/common.sh
+state=/run/gluur/resolv
+mkdir -p "$state"
+cat > "$state/$1"
+target=/etc/resolv.conf
+[ ! -e "/boot/resolv.conf" ] || target=/etc/resolv.conf.dhcp
+# eth0 sorts before wlan0. Not "mv": that would replace the link.
+cat "$state"/* > "$target"

@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="mDNS, dnsmasq and Tailscale, as far as they are switched on"
+
+depend() {
+	need gluur-fs
+	after gluur gluur-eth gluur-wifi
+}
+
+run() {
+	local name
+	for name in S50avahi-daemon S80dnsmasq S98tailscaled; do
+		[ -x /etc/init.d/$name ] || continue
+		/etc/init.d/$name "$1" || ewarn "$name $1 failed"
+	done
+	return 0
+}
+
+start() { run start; }
+stop() { run stop; }

@@ -1,0 +1,43 @@
+#!/bin/sh
+# The hostname, the fixed MAC address of eth0 and /device_key, all from the
+# chip's number (S10uuid of the image, and S95nanokvm).
+. /usr/lib/gluur/common.sh
+hash=$(uid_hash)
+
+set_hostname() {
+	prefix=$(first_line "/boot/hostname.prefix")
+	new=$(first_line "/boot/hostname")
+	old=$(first_line "/etc/hostname")
+	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-kvm}-$hash
+	new=${new:-${old:-kvm}}
+	hostname "$new"
+	if [ "$old" != "$new" ]; then
+		put "$new" "/etc/hostname"
+		hosts=$(awk -v name="$new" '$1 != "127.0.1.1" { print } END { print "127.0.1.1\t" name }' "/etc/hosts")
+		put "$hosts" "/etc/hosts"
+	fi
+	echo "hostname: $new"
+}
+
+set_mac() {
+	# Upstream tests for eth.mac but reads ethmac.
+	mac=$(first_line "/boot/eth.mac") || mac=
+	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
+	if ! is_mac "$mac"; then
+		[ -n "$hash" ] || return 1
+		mac=48:da:35:6f:${hash%??}:${hash#??}
+	fi
+	ip link set eth0 down
+	ip link set eth0 address "$mac"
+	ip link set eth0 up
+	echo "eth0: $mac"
+}
+
+device_key() {
+	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
+	awk '{ split($2, id, "_"); print id[1] id[2]; exit }' "/sys/class/cvi-base/base_uid" > "/device_key"
+}
+
+device_key
+set_hostname
+set_mac

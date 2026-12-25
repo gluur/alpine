@@ -7,19 +7,6 @@ using namespace maix::peripheral;
 kvm_sys_state_t kvm_sys_state;
 kvm_oled_state_t kvm_oled_state;
 
-void build_recovery(void)
-{
-	uint8_t need_recovery = 0;
-	if (access("/recovery", F_OK) != 0) {
-		printf("unexist /recovery\n");
-		mkdir("/recovery", 0777);
-		need_recovery = 1;
-	} else {
-		printf("exist /recovery\n");
-
-	}
-}
-
 void* thread_oled_handle(void * arg)
 {
 	OLED_Init();
@@ -61,29 +48,33 @@ void* thread_oled_handle(void * arg)
     }
 	OLED_Clear();
 	kvm_sys_state.oled_thread_running = -1;
+	return NULL;
 }
 
 void* thread_key_handle(void * arg)
 {
-	uint64_t __attribute__((unused)) press_time;
-	uint32_t press_cycle;
+	uint64_t press_time = 0;
+	uint64_t press_cycle;
 	int fd = open ("/dev/input/event0", O_RDONLY);
 	if (fd == -1) {
 		kvm_sys_state.key_thread_running = 0;
 	}
-	struct input_event event;
+	struct input_event event = {};
 
     while(kvm_sys_state.key_thread_running)
     {
-		read (fd, &event, sizeof (event));
-		if (event.type == EV_KEY) {
+		// Without a complete event there is nothing to act on.
+		if (read (fd, &event, sizeof (event)) == (ssize_t)sizeof (event) && event.type == EV_KEY) {
 			if (event.value == 1){
 				// printf ("[kvmk]按键按下\n");
-				press_time = time::time_ms();
+				press_time = time::ticks_ms();
 			} else if (event.value == 0){
 				oled_auto_sleep_time_update();
 				// printf ("[kvmk]按键抬起\n");
-				press_cycle = time::time_ms() - press_time;
+				// A release without a press seen here has no known length.
+				if(press_time == 0) continue;
+				press_cycle = time::ticks_ms() - press_time;
+				press_time = 0;
 				if(press_cycle >= KEY_LONGLONG_PRESS){
 					kvm_reset_password();
 				} else if (press_cycle >= KEY_LONG_PRESS && press_cycle < KEY_LONGLONG_PRESS){
@@ -140,6 +131,7 @@ void* thread_key_handle(void * arg)
 		time::sleep_ms(KEY_DELAY);
     }
 	kvm_sys_state.key_thread_running = 0;
+	return NULL;
 }
 
 void* thread_sys_handle(void * arg)
@@ -170,6 +162,7 @@ void* thread_sys_handle(void * arg)
 		auto_remove_temp_watchdog();
     }
 	kvm_sys_state.sys_thread_running = 0;
+	return NULL;
 }
 
 int main(int argc, char* argv[])
@@ -187,20 +180,8 @@ int main(int argc, char* argv[])
 	pthread_t display_thread;
 	pthread_t key_thread;
 
-	// Execute only when it's a new image
-	if(access("/kvmapp/kvm_new_img", F_OK) == 0){
-		new_img_init();
-	}
-
-	const bool migrate_only = argc == 2 && strcmp(argv[1], "--migrate") == 0;
-	if(access("/kvmapp/kvm_new_app", F_OK) == 0){
-		AppInitResult result = new_app_init();
-		if(migrate_only || result == APP_INIT_FAILED) return result;
-		// A legacy init script starts us without --migrate and can still be
-		// copying the server. Boot once into the newly installed init script.
-		return system("reboot") == 0 ? 0 : 1;
-	}
-	if(migrate_only) return APP_INIT_OK;
+	// This build has no updater, so there is nothing to migrate.
+	if(argc == 2 && strcmp(argv[1], "--migrate") == 0) return 0;
 
 	// only for production testing
 	if (access("/tmp/S49kvmtest", F_OK) == 0){
@@ -264,6 +245,7 @@ int main(int argc, char* argv[])
 	kvm_sys_state.sys_thread_running = 0;
 	kvm_sys_state.oled_thread_running = 0;
 	kvm_sys_state.key_thread_running = 0;
-	while(kvm_sys_state.oled_thread_running != -1) time::sleep_ms(100);
+	// Without a display there is no display thread to wait for.
+	while(OLED_state && kvm_sys_state.oled_thread_running != -1) time::sleep_ms(100);
 }
 

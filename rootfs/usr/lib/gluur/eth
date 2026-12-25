@@ -1,0 +1,71 @@
+#!/bin/sh
+# Ethernet (S30eth). /boot/eth.nodhcp holds lines "ADDRESS[/BITS] [GATEWAY]";
+# the first address that nobody else uses is taken. Without the file: DHCP.
+. /usr/lib/gluur/common.sh
+LIB=/usr/lib/gluur
+RESERVE=192.168.90.1/22
+PID=/run/udhcpc.eth0.pid
+
+# The first address of the network, or the last if the first is our own.
+gateway_of() { # address, bits
+	IFS=. read -r a b c d <<EOF
+$1
+EOF
+	ip=$(((a << 24) + (b << 16) + (c << 8) + d))
+	mask=$(((0xFFFFFFFF << (32 - $2)) & 0xFFFFFFFF))
+	gw=$(((ip & mask) | 1))
+	[ $gw -ne $ip ] || gw=$((((ip & mask) | (0xFFFFFFFF & ~mask)) - 1))
+	echo "$(((gw >> 24) & 255)).$(((gw >> 16) & 255)).$(((gw >> 8) & 255)).$((gw & 255))"
+}
+
+is_address() {
+	printf '%s\n' "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+
+static_address() {
+	while read -r address gateway _ || [ -n "$address" ]; do
+		bits=${address#*/}
+		[ "$bits" != "$address" ] || bits=16
+		address=${address%/*}
+		is_address "$address" || continue
+		case "$bits" in
+		'' | *[!0-9]* | ???*) bits=16 ;;
+		esac
+		{ [ "$bits" -ge 1 ] && [ "$bits" -le 32 ]; } || bits=16
+		[ -n "$gateway" ] || gateway=$(gateway_of "$address" "$bits")
+		arping -Dqc2 -Ieth0 "$address" < /dev/null || continue
+		ip addr add "$address/$bits" brd + dev eth0
+		ip route add default via "$gateway" dev eth0
+		echo "nameserver $gateway" | "$LIB/resolv" eth0
+		return 0
+	done
+	return 1
+}
+
+has_address() { ip -4 addr show dev eth0 | grep -q inet; }
+
+dhcp() {
+	udhcpc -i eth0 "$@" -T 1 -A 5 -b -p "$PID" -s "$LIB/udhcpc.script" > /dev/null 2>&1 < /dev/null
+}
+
+case "${1:-}" in
+start)
+	ip addr flush dev eth0
+	ip link set eth0 up
+	if [ ! -e "/boot/eth.nodhcp" ]; then
+		dhcp -t 10 &
+		exit 0
+	fi
+	tr -d '\r' < "/boot/eth.nodhcp" | static_address && exit 0
+	has_address && exit 0
+	dhcp -t 3
+	has_address || ip addr add "$RESERVE" brd + dev eth0
+	;;
+stop)
+	kill_pidfile "$PID"
+	;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac

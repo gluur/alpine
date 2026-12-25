@@ -11,6 +11,28 @@ using namespace maix::sys;
 extern kvm_sys_state_t kvm_sys_state;
 extern kvm_oled_state_t kvm_oled_state;
 
+// Reads a small text file and ends it with a zero byte. Returns the length, or
+// 0 if the file is absent. (Upstream asked for the length first, which is 4096
+// for a sysfs file, and read that much into ten bytes.)
+static size_t read_small_file(const char *path, void *buf, size_t size)
+{
+	char *text = (char *)buf;
+	text[0] = '\0';
+	FILE *fp = fopen(path, "r");
+	if(fp == NULL) return 0;
+	size_t len = fread(text, 1, size - 1, fp);
+	fclose(fp);
+	text[len] = '\0';
+	return len;
+}
+
+static void copy_ip(uint8_t (&to)[16], const char *interface_name)
+{
+	memset(to, 0, sizeof(to));
+	strncpy((char *)to, ip_address()[interface_name].c_str(), sizeof(to) - 1);
+	printf("%s\r\n", (char *)to);
+}
+
 int get_nic_state(const char* interface_name)
 {
 	int sock;
@@ -58,12 +80,7 @@ int get_ip_addr(ip_addr_t ip_type)
 					kvm_sys_state.eth_addr[0] = 0;
 					return 0;
 				} 
-				for(int i = 0; i <= 15; i++)
-				{
-					kvm_sys_state.eth_addr[i] = *(ip_address()["eth0"].c_str() + i);
-					printf("%c", kvm_sys_state.eth_addr[i]);
-				}
-				printf("\r\n");
+				copy_ip(kvm_sys_state.eth_addr, "eth0");
 			}
 			return 1;
 		case WiFi_IP: // wifi_addr
@@ -73,12 +90,7 @@ int get_ip_addr(ip_addr_t ip_type)
 					kvm_sys_state.wifi_addr[0] = 0;
 					return 0;
 				} 
-				for(int i = 0; i <= 15; i++)
-				{
-					kvm_sys_state.wifi_addr[i] = *(ip_address()["wlan0"].c_str() + i);
-					printf("%c", kvm_sys_state.wifi_addr[i]);
-				}
-				printf("\r\n");
+				copy_ip(kvm_sys_state.wifi_addr, "wlan0");
 			}
 			return 1;
 		case Tailscale_IP: // tail_addr
@@ -87,12 +99,7 @@ int get_ip_addr(ip_addr_t ip_type)
 				kvm_sys_state.tail_addr[0] = 0;
 				return 0;
 			} 
-			for(int i = 0; i <= 15; i++)
-			{
-				kvm_sys_state.tail_addr[i] = *(ip_address()["tailscale0"].c_str() + i);
-				printf("%c", kvm_sys_state.tail_addr[i]);
-			}
-			printf("\r\n");
+			copy_ip(kvm_sys_state.tail_addr, "tailscale0");
 			return 1;
 		case RNDIS_IP: // rndis_addr
 			if(*(ip_address()["usb0"].c_str()) == 0){
@@ -100,12 +107,7 @@ int get_ip_addr(ip_addr_t ip_type)
 				kvm_sys_state.rndis_addr[0] = 0;
 				return 0;
 			} 
-			for(int i = 0; i <= 15; i++)
-			{
-				kvm_sys_state.rndis_addr[i] = *(ip_address()["usb0"].c_str() + i);
-				printf("%c", kvm_sys_state.rndis_addr[i]);
-			}
-			printf("\r\n");
+			copy_ip(kvm_sys_state.rndis_addr, "usb0");
 			return 1;
 		case ETH_ROUTE: // eth_route
 			if(access("/etc/kvm/gateway", F_OK) != 0){
@@ -117,7 +119,6 @@ int get_ip_addr(ip_addr_t ip_type)
 				FILE* fp = popen( Cmd, "r" );
 				if ( NULL == fp )
 				{
-					pclose(fp);
 					return 0;
 				}
 				memset( kvm_sys_state.eth_route, 0, sizeof( kvm_sys_state.eth_route ) );
@@ -131,7 +132,7 @@ int get_ip_addr(ip_addr_t ip_type)
 					pclose(fp);
 					return 0;
 				}
-				for(int i = 0; i < 40; i++){
+				for(int i = 0; i < (int)sizeof(kvm_sys_state.eth_route); i++){
 					if(kvm_sys_state.eth_route[i] == 10){
 						kvm_sys_state.eth_route[i] = ' ';
 						break;
@@ -140,13 +141,7 @@ int get_ip_addr(ip_addr_t ip_type)
 				pclose(fp);
 				return 1;
 			} else {
-				int file_size;
-				FILE *fp = fopen("/etc/kvm/gateway", "r");
-				fseek(fp, 0, SEEK_END);
-				file_size = ftell(fp); 
-				fseek(fp, 0, SEEK_SET);
-				fread(kvm_sys_state.eth_route, sizeof(char), file_size, fp);
-				fclose(fp);
+				read_small_file("/etc/kvm/gateway", kvm_sys_state.eth_route, sizeof(kvm_sys_state.eth_route));
 				return 1;
 			}
 		case WiFi_ROUTE: // wifi_route
@@ -157,7 +152,6 @@ int get_ip_addr(ip_addr_t ip_type)
 			FILE* fp = popen( Cmd, "r" );
 			if ( NULL == fp )
 			{
-				pclose(fp);
 				return 0;
 			}
 			memset( kvm_sys_state.wifi_route, 0, sizeof( kvm_sys_state.wifi_route ) );
@@ -171,7 +165,7 @@ int get_ip_addr(ip_addr_t ip_type)
 				pclose(fp);
 				return 0;
 			}
-			for(int i = 0; i < 40; i++){
+			for(int i = 0; i < (int)sizeof(kvm_sys_state.eth_route); i++){
 				if(kvm_sys_state.wifi_route[i] == 10){
 					kvm_sys_state.wifi_route[i] = ' ';
 					break;
@@ -211,15 +205,8 @@ int kvm_wifi_exist()
 void kvm_update_usb_state()
 {
 	// usb_state, hid_state, rndis_state, udisk_state
-	FILE *fp;
-	int file_size;
-	uint8_t RW_Data[10];		
-	fp = fopen("/sys/class/udc/4340000.usb/state", "r");
-	fseek(fp, 0, SEEK_END);
-	file_size = ftell(fp); 
-	fseek(fp, 0, SEEK_SET);
-	fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
+	uint8_t RW_Data[16];
+	read_small_file("/sys/class/udc/4340000.usb/state", RW_Data, sizeof(RW_Data));
 	if(RW_Data[0] == 'n') kvm_sys_state.usb_state = 0;
 	else if(RW_Data[0] == 'c') kvm_sys_state.usb_state = 1;
 	else kvm_sys_state.usb_state = -1;
@@ -303,34 +290,19 @@ void kvm_update_hdmi_state()
 
 void kvm_update_stream_fps(void)
 {
-	FILE *fp;
-	int file_size;
 	uint8_t RW_Data[10];
 
 	// FPS
-	fp = fopen("/kvmapp/kvm/now_fps", "r");
-    fseek(fp, 0, SEEK_END);
-    file_size = ftell(fp); 
-    fseek(fp, 0, SEEK_SET);
-    fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
-	RW_Data[file_size] = 0;
+	read_small_file("/kvmapp/kvm/now_fps", RW_Data, sizeof(RW_Data));
 	kvm_sys_state.now_fps = atoi((char*)RW_Data);
 }
 
 void kvm_update_stream_type(void)
 {
-	FILE *fp;
-	int file_size;
 	uint8_t RW_Data[10];
 
 	// type
-	fp = fopen("/kvmapp/kvm/type", "r");
-    fseek(fp, 0, SEEK_END);
-    file_size = ftell(fp); 
-    fseek(fp, 0, SEEK_SET);
-    fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
+	read_small_file("/kvmapp/kvm/type", RW_Data, sizeof(RW_Data));
 	if(RW_Data[0] == 'm') 		kvm_sys_state.type = KVM_TYPE_MJPG;
 	else if(RW_Data[0] == 'h') 	kvm_sys_state.type = KVM_TYPE_H264;
 	else 						kvm_sys_state.type = KVM_TYPE_none;
@@ -338,19 +310,11 @@ void kvm_update_stream_type(void)
 
 void kvm_update_stream_qlty(void)
 {
-	FILE *fp;
-	int file_size;
 	uint8_t RW_Data[10];
 	uint16_t tmp16;
 
 	// QLTY
-	fp = fopen("/kvmapp/kvm/qlty", "r");
-    fseek(fp, 0, SEEK_END);
-    file_size = ftell(fp); 
-    fseek(fp, 0, SEEK_SET);
-    fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
-	RW_Data[file_size] = 0;
+	read_small_file("/kvmapp/kvm/qlty", RW_Data, sizeof(RW_Data));
 	tmp16 = atoi((char*)RW_Data);
 	if(kvm_sys_state.type == KVM_TYPE_MJPG){
 		if(tmp16 < 60) 						 	kvm_sys_state.qlty = 1;
@@ -369,26 +333,12 @@ void kvm_update_stream_qlty(void)
 
 void kvm_update_hdmi_res(void)
 {
-	FILE *fp;
-	int file_size;
 	uint8_t RW_Data[10];
 	// HDMI width
-	fp = fopen("/kvmapp/kvm/width", "r");
-	fseek(fp, 0, SEEK_END);
-	file_size = ftell(fp); 
-	fseek(fp, 0, SEEK_SET);
-	fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
-	RW_Data[file_size] = 0;
+	read_small_file("/kvmapp/kvm/width", RW_Data, sizeof(RW_Data));
 	kvm_sys_state.hdmi_width = atoi((char*)RW_Data);
 	// HDMI height
-	fp = fopen("/kvmapp/kvm/height", "r");
-	fseek(fp, 0, SEEK_END);
-	file_size = ftell(fp); 
-	fseek(fp, 0, SEEK_SET);
-	fread(RW_Data, sizeof(char), file_size, fp);
-	fclose(fp);
-	RW_Data[file_size] = 0;
+	read_small_file("/kvmapp/kvm/height", RW_Data, sizeof(RW_Data));
 	kvm_sys_state.hdmi_height = atoi((char*)RW_Data);
 }
 

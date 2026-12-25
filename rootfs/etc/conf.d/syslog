@@ -1,0 +1,2 @@
+# Log to RAM, 256 KB; read it with "logread".
+SYSLOGD_OPTS="-t -C256"

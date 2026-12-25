@@ -1,0 +1,4 @@
+#!/bin/sh
+# USB gadget with keyboard, mice, network and disk. The server copies this file
+# or S03usbhid to /etc/init.d/S03usbdev to choose the mode of the next boot.
+exec /usr/lib/gluur/usb-gadget normal "$@"

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Builds the riscv64 archive twice, without and with stand-ins for the files
+# that are not ours, and looks inside. APK and CACHE as in make-root.sh.
+set -eu
+top=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/rootfs-test.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+build() { "$top/build-rootfs.sh" --cache "${CACHE:-$top/out/cache}" "$@" > "$work/log" 2>&1; }
+has() { grep -qxF "./$1" "$work/list" || fail "not in the archive: $1"; }
+
+build "$work/a.tar.gz" || fail "$(cat "$work/log")"
+build "$work/b.tar.gz" || fail "$(cat "$work/log")"
+cmp "$work/a.tar.gz" "$work/b.tar.gz" || fail "two builds differ"
+tar -tzf "$work/a.tar.gz" > "$work/list"
+for f in sbin/init bin/bbsuid sbin/openrc usr/sbin/sshd usr/sbin/i2cdetect usr/sbin/mkfs.exfat usr/sbin/parted \
+	usr/sbin/iptables usr/sbin/udhcpd sbin/devmem kvmapp/kvm_system/kvm_system etc/init.d/gluur \
+	etc/init.d/S03usbdev kvmapp/system/init.d/S98tailscaled usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
+	has "$f"
+done
+! grep -E '\.ko$|fw_vcodec/.|ssh_host_|authorized_keys|wifi\.|kvm/pwd' "$work/list" || fail "should not be there"
+tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
+[ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
+
+v=$work/vendor
+mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x" "$work/server/web"
+! build --vendor "$v" "$work/c.tar.gz" || fail "empty vendor directory accepted"
+for f in ko/soph_vc_driver.ko ko/3rd/a.ko modules/5.10.0-test/extra/b.ko fw_vcodec/coda980.bin fw_vcodec/monet.bin firmware/x/y; do
+	echo x > "$v/$f"
+done
+echo x > "$work/server/NanoKVM-Server"
+chmod 755 "$work/server/NanoKVM-Server"
+echo x > "$work/server/web/index.html"
+build --vendor "$v" --server "$work/server" "$work/c.tar.gz" || fail "$(cat "$work/log")"
+tar -tzf "$work/c.tar.gz" > "$work/list"
+for f in mnt/system/ko/soph_vc_driver.ko mnt/system/ko/3rd/a.ko lib/modules/5.10.0-test/extra/b.ko \
+	usr/share/fw_vcodec/coda980.bin usr/share/fw_vcodec/monet.bin lib/firmware/x/y kvmapp/server/NanoKVM-Server \
+	kvmapp/server/web/index.html; do
+	has "$f"
+done
+echo "ok: the archive is the same each time, holds what it should, and nothing secret"

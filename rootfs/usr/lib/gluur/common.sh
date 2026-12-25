@@ -1,0 +1,80 @@
+# shellcheck shell=sh
+# Shared by the scripts in this directory.
+export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# A sysfs or configfs attribute, or a small file with one line.
+put() { printf '%s\n' "$1" > "$2"; }
+
+# The first line of a file without surrounding white space and carriage return.
+first_line() {
+	[ -f "$1" ] || return 1
+	tr -d '\r' < "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e q
+}
+
+# Four hexadecimal digits that stay the same for this board, from the chip's
+# number. Upstream derives the MAC addresses, the hostname and the private
+# networks from the same digits. Empty if the number cannot be read.
+uid_hash() {
+	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
+	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
+}
+
+# "10.a.b" from the two bytes of uid_hash; "swap" puts the second byte first.
+private_net() {
+	hash=$(uid_hash)
+	hash=${hash:-0102}
+	id2=$(printf '%d' "0x${hash%??}")
+	id3=$(printf '%d' "0x${hash#??}")
+	[ "$id2" != "$id3" ] || id2=$((id2 + 1))
+	[ "$id2" -lt 255 ] || id2=253
+	[ "$id3" -lt 255 ] || id3=254
+	if [ "${1:-}" = swap ]; then
+		echo "10.$id3.$id2"
+	else
+		echo "10.$id2.$id3"
+	fi
+}
+
+is_mac() {
+	printf '%s\n' "$1" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
+}
+
+# The file of a kernel module: from the tree of the running kernel if that has
+# it, or from the vendor's directory for the stock kernel.
+module_file() {
+	tree=/lib/modules/$(uname -r)
+	file=
+	[ ! -d "$tree" ] || file=$(find "$tree/" -name "$1.ko" | head -n 1)
+	[ -n "$file" ] || file=$(find /mnt/system/ko/ -name "$1.ko" | head -n 1)
+	echo "${file:-/mnt/system/ko/$1.ko}"
+}
+
+# BusyBox's modinfo wants a modules.dep even for a file given by its path, and
+# there is none for the stock modules. This is the field that it prints.
+module_has_parameter() { # file, parameter
+	grep -qF "parmtype=$2:" "$1" 2> /dev/null
+}
+
+# Is this block device (a name such as mmcblk0p3) the mounted root?
+is_root_device() {
+	dev=$(cat "/sys/class/block/$1/dev" 2> /dev/null) || return 1
+	[ "$dev" = "$(mountpoint -d "/" 2> /dev/null)" ]
+}
+
+udhcpd_conf() { # interface, first three numbers of the network
+	cat <<EOF
+start $2.100
+end $2.200
+interface $1
+pidfile /var/run/udhcpd.$1.pid
+lease_file /var/lib/misc/udhcpd.$1.leases
+option subnet 255.255.255.0
+option lease 864000
+EOF
+}
+
+kill_pidfile() {
+	[ -e "$1" ] || return 0
+	kill "$(cat "$1")" 2> /dev/null || :
+	rm -f "$1"
+}

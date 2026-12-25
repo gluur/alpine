@@ -96,7 +96,7 @@ void qrcode_to_oled(QRCode *qr)
 
 int qrencode(char *string)
 {
-	// test: qrencode("WIFI:T:WPA2;S:NanoKVM;P:12345678;;");
+	// test: qrencode("WIFI:T:WPA2;S:Gluur;P:12345678;;");
 	int errcode = QR_ERR_NONE;
 	QRCode* p = qrInit(3, QR_EM_8BIT, 1, 4, &errcode);
 	if (p == NULL) {
@@ -166,14 +166,14 @@ uint8_t ip_changed(ip_addr_t ip_type)
 {
 	uint8_t *kvm_sys_ip;
 	uint8_t *kvm_oled_ip;
-	uint8_t ret;
+	uint8_t ret = 0;
 	if(ip_type == ETH_IP){
 		kvm_sys_ip = kvm_sys_state.eth_addr;
 		kvm_oled_ip = kvm_oled_state.eth_addr;
 	} else if(ip_type == WiFi_IP){
 		kvm_sys_ip = kvm_sys_state.wifi_addr;
 		kvm_oled_ip = kvm_oled_state.wifi_addr;
-	} else ret = 0;
+	} else return 0;
 	for (int i = 0; i < 16; i++){
 		if(kvm_sys_ip[i] == 0) ret = 0;
 		if(kvm_sys_ip[i] != kvm_oled_ip[i]) ret = 1;
@@ -203,7 +203,7 @@ uint8_t kvm_state_is_changed()
 void kvm_eth_state_disp(ip_addr_t _ip_type, uint8_t first_disp)
 {
 	static ip_addr_t _ip_type_old = NULL_IP;
-	uint8_t temp;
+	uint8_t temp = 0;
 	// printf("[kvmd]eth_state = %d\n", kvm_sys_state.eth_state);
 	if(	(kvm_oled_state.eth_state != kvm_sys_state.eth_state) || 
 		(_ip_type_old != _ip_type) || 
@@ -246,7 +246,7 @@ void kvm_eth_state_disp(ip_addr_t _ip_type, uint8_t first_disp)
 void kvm_wifi_state_disp(ip_addr_t _ip_type, uint8_t first_disp)
 {
 	static ip_addr_t _ip_type_old = NULL_IP;
-	uint8_t temp;
+	uint8_t temp = 0;
 	// printf("[kvmd]wifi_state = %d\n", kvm_sys_state.wifi_state);
 	if(	(kvm_oled_state.wifi_state != kvm_sys_state.wifi_state) || 
 		(_ip_type_old != _ip_type) || 
@@ -410,7 +410,7 @@ void show_text_wifi_config(char *ap_ssid)
 {
 	OLED_Clear();
 	OLED_ShowString(0, 0, "SSID:", 8);
-	OLED_ShowString_AlignRight(63, 1, "NanoKVM", 8);
+	OLED_ShowString_AlignRight(63, 1, "Gluur", 8);
 	OLED_ShowString(0, 2, "PASS:", 8);
 	OLED_ShowString_AlignRight(63, 3, ap_ssid, 8);
 }
@@ -464,8 +464,8 @@ void kvm_wifi_config_ui_disp(uint8_t first_disp, uint8_t subpage_changed)
 				show_wifi_starting();
 				break;
 			case 1: // QRcode
-				printf("WIFI:T:WPA2;S:NanoKVM;P:%s;;\n", kvm_sys_state.wifi_ap_pass);
-				sprintf(cmd, "WIFI:T:WPA2;S:NanoKVM;P:%s;;", kvm_sys_state.wifi_ap_pass);
+				printf("WIFI:T:WPA2;S:Gluur;P:%s;;\n", kvm_sys_state.wifi_ap_pass);
+				sprintf(cmd, "WIFI:T:WPA2;S:Gluur;P:%s;;", kvm_sys_state.wifi_ap_pass);
 				qrencode(cmd);
 				break;
 			case 2: // Textcode

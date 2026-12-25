@@ -1,0 +1,14 @@
+#!/bin/sh
+# mDNS. The server deletes this file from /etc/init.d to switch mDNS off, and
+# copies it back to switch it on.
+avahi=/usr/sbin/avahi-daemon
+[ -x $avahi ] || exit 0
+case "$1" in
+start) $avahi -c || $avahi -D ;;
+stop) ! $avahi -c || $avahi -k ;;
+reload) ! $avahi -c || $avahi -r ;;
+*)
+	echo "usage: $0 start|stop|reload" >&2
+	exit 1
+	;;
+esac

@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Board type, pins and GPIOs"
+
+depend() {
+	need gluur-fs gluur-kmod
+	after gluur-usb
+}
+
+start() {
+	ebegin "Setting up the board"
+	/usr/lib/gluur/board start
+	eend $?
+}

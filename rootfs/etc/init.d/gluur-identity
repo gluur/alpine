@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Hostname and MAC address from the chip's number"
+
+depend() {
+	need gluur-fs gluur-kmod
+	after hostname
+	before net logger
+}
+
+start() {
+	ebegin "Setting the hostname and MAC address"
+	/usr/lib/gluur/identity
+	eend $?
+}
