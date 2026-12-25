@@ -8,6 +8,10 @@ depend() {
 }
 
 start() {
+	if [ -e /boot/no-wifi ]; then
+		einfo "Wi-Fi is off (/boot/no-wifi)"
+		return 0
+	fi
 	/usr/lib/gluur/kmod wifi
 	local i=0
 	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 5 ]; do

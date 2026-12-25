@@ -56,3 +56,15 @@ other way round with `/boot/alpha`). These are pin selects of the video input.
 Our server sets all ten itself since commit 7dd9e38, **so an older server gets
 no picture on this system.** `S00pmu` and `S04fb` of the image are for other
 boards with the same chip.
+
+## Without the sensitive pins
+
+With `no-hw-pins` on the first partition, or if that partition cannot be
+mounted, `board` leaves out GPIO 503, 505 and 451 and the pin selects 0x0300105C
+(503) and 0x03001054 (505). The rest is as above. Then:
+
+- the power and reset buttons on the web page do nothing: the server writes to
+  `/sys/class/gpio/gpio503` and `gpio505`, which are not there;
+- 451 stays as the boot loader left it. If that holds the HDMI receiver in
+  reset, there is no picture;
+- on alpha boards the disk light is not read (505 is its input there).

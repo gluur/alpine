@@ -1,0 +1,95 @@
+#!/bin/sh
+# Keeps a log of each start on the first partition, for boards without a serial
+# console: /boot/log/start-NNNN.txt, the last five.
+#
+# bootlog early    kernel messages, as soon as /boot is there
+# bootlog late     services, network and modules, at the end of the start
+# bootlog wait     the same after three minutes, if the end was not reached
+#
+# Nothing secret goes in: no server log, no Wi-Fi settings, no keys. It is
+# collected in RAM and written in one go, to touch the partition with the
+# kernel on it as little as possible.
+. /usr/lib/gluur/common.sh
+DIR=/boot/log
+RUN=/run/gluur
+KEEP=5
+LIMIT=262144 # bytes for one part
+
+section() {
+	echo
+	echo "== $1"
+	shift
+	"$@" 2>&1
+}
+
+show() { # files
+	for f; do [ ! -r "$f" ] || echo "$f: $(head -c 2000 "$f" | tr '\0' ' ')"; done
+}
+
+early() {
+	mkdir -p "$DIR" "$RUN" || return 1
+	last=0
+	for f in "$DIR"/start-[0-9][0-9][0-9][0-9].txt; do
+		[ -e "$f" ] || continue
+		n=${f##*start-}
+		n=$(echo "${n%.txt}" | sed 's/^0*//') # 0008 would be octal
+		[ "${n:-0}" -le "$last" ] || last=$n
+	done
+	name=$(printf 'start-%04d.txt' $((last + 1)))
+	# The names sort by age. Leave room for the new one.
+	set -- "$DIR"/start-[0-9][0-9][0-9][0-9].txt
+	while [ $# -ge $KEEP ]; do
+		rm -f "$1"
+		shift
+	done
+	{
+		echo "Gluur start log, $name. The clock may be wrong: $(date -u '+%Y-%m-%d %H:%M:%S')"
+		show /etc/gluur-image /proc/version /proc/cmdline
+		section "kernel messages until /boot was mounted" dmesg
+	} | head -c $LIMIT > $RUN/log
+	cp $RUN/log "$DIR/$name" || return 1
+	sync
+	echo "$DIR/$name" > $RUN/bootlog
+	rm -f $RUN/log
+}
+
+late() { # title
+	[ -s $RUN/bootlog ] || return 1
+	{
+		echo
+		echo "######## $1, $(cut -d ' ' -f 1 /proc/uptime) s after power-on"
+		show /etc/kvm/hw /etc/kvm/hdmi_version /etc/hostname
+		[ ! -e /boot/no-hw-pins ] || echo "/boot/no-hw-pins: GPIO 503, 505 and 451 are not touched"
+		section services rc-status -a
+		section "network addresses" ip addr
+		section routes ip route
+		section modules lsmod
+		section "file systems" df
+		section partitions cat /proc/partitions
+		section memory free
+		section processes ps -o pid,user,rss,comm
+		# The runlevels that are done, and the current one.
+		section "messages of the services" cat /run/rc.log /run/openrc/rc.log
+		section "kernel messages" dmesg
+	} | head -c $LIMIT > $RUN/log
+	cat $RUN/log >> "$(cat $RUN/bootlog)"
+	sync
+	rm -f $RUN/log
+}
+
+mountpoint -q /boot || { echo "no /boot, no log" >&2; exit 0; }
+case "${1:-}" in
+early) early ;;
+late)
+	: > $RUN/started
+	late "end of the start"
+	;;
+wait)
+	sleep "${2:-180}"
+	[ -e $RUN/started ] || late "THE START DID NOT REACH ITS END"
+	;;
+*)
+	echo "usage: $0 early|late|wait [seconds]" >&2
+	exit 2
+	;;
+esac

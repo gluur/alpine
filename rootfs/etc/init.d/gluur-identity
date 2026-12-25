@@ -10,5 +10,6 @@ depend() {
 start() {
 	ebegin "Setting the hostname and MAC address"
 	/usr/lib/gluur/identity
-	eend $?
+	eend $? "The MAC address may change at each start"
+	return 0
 }

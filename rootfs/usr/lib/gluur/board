@@ -17,10 +17,27 @@ ALPHA_RST_KEY=507
 BETA_RST_KEY=505
 PCIE_HDMI_RST=451
 
-pin() { devmem "$1" 32 "$2"; }
-gpio_export() { [ -e "$GPIO/gpio$1" ] || put "$1" "$GPIO/export"; }
-gpio_dir() { put "$2" "$GPIO/gpio$1/direction"; }
-gpio_set() { put "$2" "$GPIO/gpio$1/value"; }
+# With /boot/no-hw-pins the lines to the buttons of the host and to the reset of
+# the HDMI receiver stay as they are after power-on: GPIO 503, 505 and 451, and
+# the pin selects of the first two. The same if /boot cannot be read, because
+# the file might be there.
+hands_off=0
+if [ -e /boot/no-hw-pins ] || ! mountpoint -q /boot; then
+	hands_off=1
+	echo "GPIO 503, 505 and 451 are not touched"
+fi
+untouched() {
+	[ $hands_off = 1 ] || return 1
+	case "$1" in
+	503 | 505 | 451 | 0x0300105C | 0x03001054) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+pin() { untouched "$1" || devmem "$1" 32 "$2"; }
+gpio_export() { untouched "$1" || [ -e "$GPIO/gpio$1" ] || put "$1" "$GPIO/export"; }
+gpio_dir() { untouched "$1" || put "$2" "$GPIO/gpio$1/direction"; }
+gpio_set() { untouched "$1" || put "$2" "$GPIO/gpio$1/value"; }
 answers() { # bus, address: a read-only probe
 	i2cdetect -ry "$1" "0x$2" "0x$2" | grep -qw "$2"
 }

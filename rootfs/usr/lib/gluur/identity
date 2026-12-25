@@ -24,7 +24,10 @@ set_mac() {
 	mac=$(first_line "/boot/eth.mac") || mac=
 	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
 	if ! is_mac "$mac"; then
-		[ -n "$hash" ] || return 1
+		if [ -z "$hash" ]; then
+			ip link set eth0 up
+			return 1
+		fi
 		mac=48:da:35:6f:${hash%??}:${hash#??}
 	fi
 	ip link set eth0 down

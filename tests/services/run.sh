@@ -62,10 +62,23 @@ in_machine() {
 		exec chroot "$root" /usr/bin/env -i PEER=$! PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"' _ "$r" "$@" < /dev/null
 }
 
+# With /proc: strace needs it to name the file that is written to. Without it
+# only the commands are in the trace.
+in_root_proc() {
+	# shellcheck disable=SC2016
+	unshare -Urnmpf --kill-child sh -c '
+		root=$1
+		shift
+		mount -t proc proc "$root/proc" || exit 1
+		exec chroot "$root" /usr/bin/env -i PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"' _ "$r" "$@" < /dev/null
+}
+
 # The commands and the writes to /sys, /proc and /etc/kvm, in order.
 trace() {
 	rm -f "$r/trace"
-	in_root strace -f -qq -y -s 200 -e trace=execve,write -e signal=none -o /trace "$@" > "$work/log" 2>&1 || :
+	${tracer:-in_root} strace -f -qq -y -s 200 -e trace=execve,write,writev -e signal=none -o /trace "$@" > "$work/log" 2>&1 || :
+	# An attribute gets its value in one write, or the last piece replaces it.
+	! grep -E 'writev\([0-9]*</(sys|proc)/' "$r/trace" || fail "a value in pieces: $*"
 	sed -n -e 's|^[0-9]* *execve("/stubs/\([^"]*\)", \[\(.*\)\], 0x.*|run \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/sys/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/etc/kvm/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
@@ -119,6 +132,9 @@ board_root() { # present devices "bus address", hw, hdmi_version
 		# -ry BUS FIRST LAST
 		case " $1 " in *" \$2-\$3 "*) echo "30: \${3#0x}" ;; *) echo "30: --" ;; esac
 	EOF
+	stub mountpoint <<-EOF
+		exit ${unmounted:-0}
+	EOF
 	mkdir -p "$r/etc/kvm" "$r/sys/class/gpio"
 	for n in 371 451 502 503 504 505 506 507; do
 		mkdir "$r/sys/class/gpio/gpio$n"
@@ -130,6 +146,7 @@ board_root() { # present devices "bus address", hw, hdmi_version
 	[ -z "$2" ] || echo "$2" > "$r/etc/kvm/hw"
 	[ -z "$3" ] || echo "$3" > "$r/etc/kvm/hdmi_version"
 }
+tracer=in_root_proc
 count=0
 for case in "|alpha|" "|alpha|ue" "|beta|ue" "|beta|c" "|pcie|ux" "|pcie|" "1-0x3d||" "||" "4-0x2c||" \
 	"4-0x2b||" "4-0x2b 4-0x44||" "5-0x3c 4-0x2b||" "5-0x3c||" "1-0x3d|beta|"; do
@@ -140,10 +157,11 @@ for case in "|alpha|" "|alpha|ue" "|beta|ue" "|beta|c" "|pcie|ux" "|pcie|" "1-0x
 		for side in a b; do
 			board_root "$devices" "$hw" "$version"
 			if [ $side = a ]; then script=$U/S15kvmhwd; else script=$I/S15kvmhwd; fi
-			trace $script $action | grep -v '^run "sync"' > "$work/$side" || :
+			trace $script $action | grep -vE '^run "(sync|mountpoint)"' > "$work/$side" || :
 			cat "$r"/etc/kvm/hw "$r"/etc/kvm/hdmi_version >> "$work/$side" 2> /dev/null || :
 		done
 		same "board: $case $action"
+		[ $action != start ] || grep -q '^/sys/class/gpio/gpio[0-9]*/' "$work/b" || fail "no pin writes in the trace: $case"
 		count=$((count + 1))
 	done
 	! grep -E '0x0300(11[6-9])|gpio(45[02-9])/' "$work/b" || fail "unexpected register"
@@ -153,6 +171,24 @@ trace $I/S15kvmhwd start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sor
 echo
 echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases"
 
+for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
+	hw=${case%|*}
+	unmounted=0
+	for side in a b; do
+		[ $side = a ] || unmounted=${case#*|}
+		board_root "" "$hw" ue
+		[ "$side $unmounted" != "b 0" ] || : > "$r/boot/no-hw-pins"
+		trace $I/S15kvmhwd start | grep -v '^run "mountpoint"' > "$work/$side"
+	done
+	unmounted=0
+	grep -q 'gpio503' "$work/a" || fail "no-hw-pins: nothing to compare with"
+	# What is left out is these lines and no others.
+	grep -vE 'gpio(503|505|451)/|export "(503|505|451)|0x0300105C|0x03001054' "$work/a" > "$work/want" || :
+	diff "$work/want" "$work/b" || fail "no-hw-pins: $case"
+done
+echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
+
+tracer=
 # --- USB gadget. configfs makes some directories by itself; "mkdir" does here.
 usb_root() {
 	new_root sleep
@@ -202,6 +238,24 @@ for mode in S03usbdev S03usbhid; do
 		done
 	done
 done
+# The files above hold the sum of all writes. In the kernel each write replaces
+# the value, so the single writes have to be the same too.
+tracer=in_root_proc
+for mode in S03usbdev S03usbhid; do
+	for flags in "" "BIOS usb.ncm usb.rndis0 usb.disk0"; do
+		for side in a b; do
+			usb_root
+			for flag in $flags; do : > "$r/boot/$flag"; done
+			if [ $side = a ]; then script=$U/$mode; else script=$I/$mode; fi
+			trace $script start | grep '^/sys/kernel/config' | sort > "$work/$side"
+		done
+		sed -i -E 's,^(/sys/kernel/config/usb_gadget/g0/strings/0x409/(manufacturer|product)) .*,\1 "Gluur\\n",' "$work/a"
+		same "usb writes: $mode, $flags"
+		grep -q 'report_desc ".\{60,\}"' "$work/b" || fail "no HID descriptor in the trace"
+	done
+done
+tracer=
+echo "ok: and with the same single writes, the HID descriptors in one piece"
 echo "ok: usb-gadget leaves the same gadget as S03usbdev and S03usbhid, but for maker and product, in $count cases"
 
 # --- file systems: nothing is formatted that exists
@@ -240,7 +294,7 @@ stub parted <<-'EOF'
 	case "$*" in *mkpart*) mkdir -p /sys/class/block/mmcblk0p3; echo 179:3 > /sys/class/block/mmcblk0p3/dev ;; esac
 EOF
 fs_calls
-grep -q '^mkfs.exfat /dev/mmcblk0p3$' "$work/b" || fail "data not made: $(cat "$work/b")"
+grep -q '^mkfs.exfat -K /dev/mmcblk0p3$' "$work/b" || fail "data not made: $(cat "$work/b")"
 grep -q '^mount -o ro /dev/mmcblk0p3 /data$' "$work/b" || fail "data not read-only: $(cat "$work/b")"
 ! grep -q resizepart "$work/b" || fail "root grown twice"
 
@@ -278,6 +332,44 @@ trace /usr/lib/gluur/identity > "$work/b"
 grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/etc/hostname")" = my-kvm ] &&
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
 echo "ok: hostname, MAC address and device_key"
+
+# --- /boot/no-wifi: no driver is loaded
+new_root
+mkdir -p "$r/boot"
+sed -n '/^start()/,/^}/p' rootfs/etc/init.d/gluur-wifi > "$work/wifi-start"
+grep -q 'kmod wifi' "$work/wifi-start" || fail "the Wi-Fi service changed"
+for flag in no yes; do
+	sed "s,/boot/no-wifi,$work/no-wifi,; s,/usr/lib/gluur/kmod,echo kmod,; s,/etc/init.d/S30wifi,echo S30wifi,; s,sleep 1,:," "$work/wifi-start" > "$work/wifi-$flag"
+	if [ $flag = yes ]; then : > "$work/no-wifi"; else rm -f "$work/no-wifi"; fi
+	{ printf '%s() { :; }\n' einfo ebegin eend; cat "$work/wifi-$flag"; echo start; } > "$work/wifi-run"
+	dash "$work/wifi-run" > "$work/wifi-out-$flag" || :
+done
+grep -q '^kmod wifi' "$work/wifi-out-no" || fail "Wi-Fi drivers without no-wifi"
+[ ! -s "$work/wifi-out-yes" ] || fail "no-wifi: $(cat "$work/wifi-out-yes")"
+echo "ok: with /boot/no-wifi no Wi-Fi driver is loaded"
+
+# --- the start log
+new_root
+stub mountpoint <<-EOF
+	exit 0
+EOF
+stub rc-status <<-EOF
+	echo "services listed"
+EOF
+mkdir -p "$r/boot/log" "$r/tmp" "$r/etc/kvm"
+echo keep > "$r/boot/log/notes.txt"
+echo secret-word > "$r/etc/kvm/wifi.pass"
+for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+	rm -rf "$r/run/gluur"
+	in_root /usr/lib/gluur/bootlog early 2> /dev/null
+	if [ $n = 12 ]; then in_root /usr/lib/gluur/bootlog wait 0 2> /dev/null; else in_root /usr/lib/gluur/bootlog late 2> /dev/null; fi
+done
+[ "$(cd "$r/boot/log" && echo *)" = "notes.txt start-0008.txt start-0009.txt start-0010.txt start-0011.txt start-0012.txt" ] ||
+	fail "bootlog keeps: $(ls "$r/boot/log")"
+grep -q "end of the start" "$r/boot/log/start-0011.txt" && grep -q "services listed" "$r/boot/log/start-0011.txt" || fail "bootlog late"
+grep -q "DID NOT REACH" "$r/boot/log/start-0012.txt" || fail "bootlog wait"
+! grep -rq secret-word "$r/boot/log" || fail "secret in the log"
+echo "ok: bootlog keeps the last five starts and says when a start did not finish"
 
 # --- Ethernet, in a real network with a second host (10.7.0.9 and DHCP)
 eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expected name server
@@ -331,7 +423,7 @@ grep -q 'run "wpa_supplicant", "-B", "-i", "wlan0"' "$work/b" || fail "no wpa_su
 grep -q '"udhcpc", "-i", "wlan0"' "$work/b" || fail "no udhcpc for wlan0"
 [ ! -e "$r/boot/wifi.pass" ] && [ "$(cat "$r/etc/kvm/wifi.pass")" = "pass word 1" ] || fail "wifi.pass not moved"
 [ "$(stat -c %a "$r/etc/kvm/wifi.pass" "$r/etc/wpa_supplicant.conf" | sort -u)" = 600 ] || fail "Wi-Fi files can be read by others"
-grep -q 'ssid="My net"' "$r/etc/wpa_supplicant.conf" && ! grep -q "pass word" "$r/etc/wpa_supplicant.conf" "$r/trace" || fail "wpa_supplicant.conf"
+grep -q 'ssid="My net"' "$r/etc/wpa_supplicant.conf" && ! grep -q "pass word" "$r/etc/wpa_supplicant.conf" && ! grep -q "execve.*pass word" "$r/trace" || fail "wpa_supplicant.conf"
 echo Gluur > "$r/kvmapp/kvm/ap.ssid"
 echo 12345678 > "$r/kvmapp/kvm/ap.pass"
 trace $I/S30wifi ap > "$work/b"

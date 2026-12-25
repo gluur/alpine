@@ -44,7 +44,9 @@ make_data() {
 		[ $i -le 5 ] || return 1
 		sleep 1
 	done
-	mkfs.exfat "/dev/${DISK}p3"
+	# Without discarding the blocks first: that can take minutes, and the
+	# network starts after this.
+	mkfs.exfat -K "/dev/${DISK}p3"
 }
 
 mount_data() {

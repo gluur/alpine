@@ -9,5 +9,8 @@ depend() {
 start() {
 	ebegin "Loading the video modules"
 	/usr/lib/gluur/kmod start
-	eend $?
+	eend $? "Some modules are missing, no picture"
+	# Only a warning. Network and SSH have to come up whatever happens here:
+	# many boards have no other way to look inside.
+	return 0
 }

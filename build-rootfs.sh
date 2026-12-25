@@ -109,6 +109,9 @@ chmod 755 "$root"/etc/init.d/gluur* "$root"/etc/init.d/S[0-9]* "$root"/kvmapp/sy
 sed -i 's/^#*enable-dbus=.*/enable-dbus=no/' "$root/etc/avahi/avahi-daemon.conf"
 grep -q '^enable-dbus=no' "$root/etc/avahi/avahi-daemon.conf" || die "avahi: enable-dbus not set"
 printf '%s\n' "$MIRROR/v${VERSION%.*}/main" "$MIRROR/v${VERSION%.*}/community" > "$root/etc/apk/repositories"
+# bootlog reads what the services say. In RAM: only this start counts.
+sed -i -e 's/^#*rc_logger=.*/rc_logger="YES"/' -e 's,^#*rc_log_path=.*,rc_log_path="/run/rc.log",' "$root/etc/rc.conf"
+[ "$(grep -cxE 'rc_logger="YES"|rc_log_path="/run/rc.log"' "$root/etc/rc.conf")" = 2 ] || die "rc.conf: log not set"
 # The name servers live in RAM.
 ln -sf ../tmp/resolv.conf "$root/etc/resolv.conf"
 
@@ -129,8 +132,8 @@ runlevel() { # runlevel, services
 }
 runlevel sysinit devfs sysfs dmesg
 runlevel boot root localmount bootmisc hostname swclock sysctl seedrng loopback syslog klogd \
-	gluur-fs gluur-kmod gluur-identity gluur-usb gluur-board
-runlevel default gluur-eth gluur-ssh gluur gluur-wifi gluur-optional ntpd
+	gluur-fs gluur-bootlog-early gluur-kmod gluur-identity gluur-usb gluur-board
+runlevel default gluur-eth gluur-ssh gluur gluur-wifi gluur-optional ntpd gluur-bootlog
 runlevel shutdown killprocs savecache mount-ro
 
 copy() { # source, target; without links, so that nothing points outside
@@ -158,6 +161,7 @@ mkdir -p "$(dirname "$output")"
 # All files belong to root. The date is that of the Alpine release.
 # bbsuid is installed without read permission, which tar needs.
 find "$root" -type f ! -perm -u+r -exec chmod u+r {} +
+chmod 1777 "$root/tmp" "$root/var/tmp" # lost when unpacked without root rights
 tar -cf "$work/rootfs.tar" -C "$root" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu \
 	--mtime="@$(stat -c %Y "$root/etc/alpine-release")" .
 gzip -n -9 < "$work/rootfs.tar" > "$output"

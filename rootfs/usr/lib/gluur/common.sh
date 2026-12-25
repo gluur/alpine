@@ -2,8 +2,11 @@
 # Shared by the scripts in this directory.
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# A sysfs or configfs attribute, or a small file with one line.
-put() { printf '%s\n' "$1" > "$2"; }
+# A sysfs or configfs attribute, or a small file with one line. With echo and
+# not printf: each write replaces the value of an attribute, and BusyBox's
+# printf may send the newline separately.
+# shellcheck disable=SC3037
+put() { echo "$1" > "$2"; }
 
 # The first line of a file without surrounding white space and carriage return.
 first_line() {

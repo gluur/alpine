@@ -31,7 +31,14 @@ for name in swclock ntpd; do
 done
 sed -i '/^command_user\|^start_stop_daemon_args\|^capabilities/d' "$r/etc/init.d/syslog" "$r/etc/init.d/klogd"
 sed -i 's/^avahi:x:86:86:/avahi:x:0:0:/; s/^avahi:x:86:/avahi:x:0:/' "$r/etc/passwd" "$r/etc/group"
+sed -i 's/^mountpoint -q \/boot/true/' "$r/usr/lib/gluur/bootlog"
 sed -i 's/avahi -D/avahi -D --no-drop-root --no-chroot/' "$r/etc/init.d/S50avahi-daemon"
+
+# A module that does not load, an unknown chip number, a board that is not
+# recognised: network, SSH and the server still have to start.
+for name in kmod identity usb-gadget board; do
+	[ -z "${BROKEN:-}" ] || echo "exit 1" >> "$r/usr/lib/gluur/$name"
+done
 
 cat > "$r/init.sh" <<-'EOF'
 	openrc sysinit; openrc boot; openrc default
@@ -95,5 +102,8 @@ grep -q '^avahi runs$' "$work/log" || fail "no avahi"
 ! sed -n '/^== status/,/^== crashed/p' "$work/log" | sed -n '/boot$/,$p' | grep stopped || fail "services did not start"
 grep -q '^restart status 0' "$work/log" || fail "restart fails"
 grep -q 'resolv.conf -> ../tmp/resolv.conf' "$work/log" && grep -qx 'nameserver 192.0.2.1' "$work/log" || fail "resolv.conf"
+grep -q '^######## end of the start' "$r/boot/log/start-0001.txt" && grep -q '^ gluur .*started' "$r/boot/log/start-0001.txt" ||
+	fail "start log: $(cat "$r"/boot/log/*)"
 [ -s "$r/etc/ssh/ssh_host_ed25519_key" ] && grep -q '[/]usr/sbin/sshd' "$work/log" || fail "no sshd"
-echo "ok: OpenRC starts the services in order, restarts and stops the server first and with SIGINT"
+echo "ok: OpenRC starts the services in order, restarts and stops the server first and with SIGINT${BROKEN:+, also when the hardware scripts fail}"
+[ -n "${BROKEN:-}" ] || BROKEN=1 "$0"

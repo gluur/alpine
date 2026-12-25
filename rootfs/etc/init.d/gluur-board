@@ -9,5 +9,6 @@ depend() {
 start() {
 	ebegin "Setting up the board"
 	/usr/lib/gluur/board start
-	eend $?
+	eend $? "Board type unknown"
+	return 0
 }

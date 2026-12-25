@@ -10,7 +10,10 @@ depend() {
 start() {
 	ebegin "Preparing the KVM's file systems"
 	/usr/lib/gluur/fs start
-	eend $?
+	eend $? "configfs is missing, no USB"
+	# Only a warning. Network and SSH have to come up whatever happens here:
+	# many boards have no other way to look inside.
+	return 0
 }
 
 stop() {

@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Second part of the start log in /boot/log"
+
+depend() {
+	need gluur-fs
+	# shellcheck disable=SC2035
+	after *
+}
+
+start() {
+	ebegin "Completing the start log"
+	/usr/lib/gluur/bootlog late
+	eend $?
+}

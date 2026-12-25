@@ -47,6 +47,7 @@ Setting the password on the web page also sets root's, as on the stock system.
 | Runlevel | Service | Script | Replaces |
 |---|---|---|---|
 | boot | `gluur-fs` | `fs` | S01fs, parts of S02config |
+| boot | `gluur-bootlog-early` | `bootlog early`, `bootlog wait` | |
 | boot | `gluur-kmod` | `kmod start` | S00kmod |
 | boot | `gluur-identity` | `identity` | S10uuid |
 | boot | `gluur-usb` | `usb-gadget`, `usbnet` | S03usbdev, S03usbhid, S30rndis |
@@ -56,6 +57,7 @@ Setting the password on the web page also sets root's, as on the stock system.
 | default | `gluur` | `server-prepare` | S95nanokvm |
 | default | `gluur-wifi` | `kmod wifi`, `wifi` | S25wifimod, S30wifi |
 | default | `gluur-optional` | files below | S50avahi-daemon, S80dnsmasq, S98tailscaled |
+| default | `gluur-bootlog` | `bootlog late` | |
 | default | `ntpd`, with `swclock` in boot | Alpine's | S49ntp |
 
 The scripts are in `/usr/lib/gluur`. The server and `kvm_system` call
@@ -64,7 +66,29 @@ scripts by their old names, so `/kvmapp/system/init.d/S...` and
 settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
 `logread`.
 
+A hardware script that fails gives a warning only: network and SSH start
+whatever happens to the modules, the USB gadget or the board detection.
+
+## Start log
+
+Each start writes `log/start-NNNN.txt` on the first partition; the last five
+stay. The first part (kernel messages) is written as soon as the partition is
+mounted, the second (services, addresses, modules, partitions) at the end of the
+start, or after 180 seconds if that end does not come. It has network addresses
+and the MAC address in it, no settings, keys or passwords. A start that stops
+before the root file system is mounted leaves nothing.
+
+## Flag files on the first partition
+
+| File | Effect |
+|---|---|
+| `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
+| `no-wifi` | no Wi-Fi driver is loaded |
+| `usb.disk0`, `usb.rndis0`, `usb.ncm` | see below |
+
 ## For an SD card image
+
+The `image` repository makes one. What it relies on:
 
 | Partition (MBR) | File system | Stock label | Contents |
 |---|---|---|---|
@@ -73,7 +97,8 @@ settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
 | 3 | exFAT | | do not make it: the first start does |
 
 - The numbers matter, the labels do not: the services use `/dev/mmcblk0p1` to
-  `p3`. The kernel's command line needs `root=/dev/mmcblk0p2 rootwait rw`.
+  `p3`. The ramdisk in `boot.sd` mounts `/dev/mmcblk0p2`
+  by name, does not read `root=`, and grows nothing; `gluur-fs` does that.
 - `/etc/fstab` is in the archive and needs no change. It has `/dev/root` for `/`
   and a tmpfs for `/tmp`. `gluur-fs` mounts `/boot` and `/data`.
 - Make the ext4 file system with `-O ^orphan_file`: that feature is newer than
@@ -108,6 +133,8 @@ settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
 
 - An existing partition 3 is never formatted. Upstream's rule would erase it
   when a new system is installed beside existing data.
+- Partition 3 is formatted without discarding its blocks first, which can take
+  minutes.
 - Holding the button for 9 seconds clears the web login only, and does not make
   the root password `root`.
 - The display, the setup Wi-Fi and the USB maker and product say Gluur.
@@ -126,7 +153,7 @@ settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
     ALPINE_ROOT=DIR tests/kvm_system/run.sh
     tests/rootfs.sh                     # contents of the archive
 
-They run on x86-64 with stand-ins for the hardware. The riscv64 programs are
-only built, not run.
+They run on x86-64 with stand-ins for the hardware. The riscv64 system is
+started in QEMU by `tests/qemu.py` of the `image` repository.
 
 License: GPL-3.0, see `LICENSE`. `kvm_system/lib/libqr` is MIT.

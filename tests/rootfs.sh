@@ -22,6 +22,8 @@ done
 tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
 [ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
 
+[ "$(tar -tvzf "$work/a.tar.gz" | grep -cE '^drwxrwxrwt .* \./(var/)?tmp/$')" = 2 ] || fail "mode of /tmp and /var/tmp"
+
 v=$work/vendor
 mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x" "$work/server/web"
 ! build --vendor "$v" "$work/c.tar.gz" || fail "empty vendor directory accepted"

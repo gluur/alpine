@@ -9,12 +9,11 @@
 G=/sys/kernel/config/usb_gadget/g0
 mode=${1:-}
 
-# Bytes from hexadecimal digits.
+# Bytes from hexadecimal digits, in one write: each write to an attribute
+# replaces its value. BusyBox's echo does that.
 bytes() {
-	for b in $(printf '%s' "$1" | sed 's/../& /g'); do
-		# shellcheck disable=SC2059
-		printf "\\$(printf '%03o' "0x$b")"
-	done
+	# shellcheck disable=SC3037
+	echo -ne "$(echo "$1" | sed 's/../\\x&/g')"
 }
 
 have() { [ -e "/boot/$1" ]; }

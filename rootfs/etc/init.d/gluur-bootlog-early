@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="First part of the start log in /boot/log"
+
+depend() {
+	need gluur-fs
+	before gluur-kmod gluur-identity gluur-usb gluur-board
+}
+
+start() {
+	ebegin "Writing the start log"
+	/usr/lib/gluur/bootlog early
+	eend $? || return 0
+	start-stop-daemon --start --background --make-pidfile --pidfile /run/gluur-bootlog.pid \
+		--exec /usr/lib/gluur/bootlog -- wait
+	return 0
+}
