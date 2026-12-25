@@ -1,66 +1,22 @@
 #!/bin/sh
-# Partitions, /boot, /data, configfs, name servers and swap (S01fs and the
-# parts of the image's S02config that a KVM uses).
-#
-# Partition 1 is /boot, 2 the system, 3 /data. Upstream repeats the partition
-# commands at every start and relies on them failing. Here they run only when
-# there is something to do, and an existing partition 3 is never formatted.
+# The size of the system, /boot, configfs, name servers and swap (S01fs and the
+# parts of the image's S02config that a KVM uses). /data: see the script "data".
 . /usr/lib/gluur/common.sh
 DISK=mmcblk0
-ROOT_END=16000000 # 8192 MB, in sectors of 512 bytes
 
-sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 mounted() { mountpoint -q "$1"; }
 
+# The image has a small file system in a partition of 2 GB. It grows once, to
+# the end of the partition; the partition itself never changes. After a power
+# cut the next start goes on.
 grow_root() {
-	[ ! -e "/sys/class/block/${DISK}p3" ] || return 0
 	is_root_device ${DISK}p2 || return 0
-	end=$(($(sectors ${DISK}p2 start) + $(sectors ${DISK}p2 size)))
-	want=$ROOT_END
-	to=8192MB
-	if [ "$(sectors $DISK size)" -lt $ROOT_END ]; then
-		want=$(sectors $DISK size)
-		to=100%
-	fi
-	# 20 MB of slack: partition ends are rounded.
-	[ $((end + 40960)) -lt "$want" ] || return 0
-	echo "growing the system partition to $to"
-	printf 'yes\n%s\n' "$to" | parted ---pretend-input-tty "/dev/$DISK" "resizepart 2 $to"
+	have=$(dumpe2fs -h "/dev/${DISK}p2" 2> /dev/null | sed -n 's/^Block count: *//p')
+	room=$(sectors ${DISK}p2 size)
+	# In blocks of 4096 bytes, with 8 MB of slack.
+	[ -n "$have" ] && [ $((have * 8 + 16384)) -lt "$room" ] || return 0
+	echo "growing the system to $((room / 2048)) MB"
 	resize2fs "/dev/${DISK}p2" > /dev/null 2>&1 &
-}
-
-make_data() {
-	[ -e "/boot/usb.disk0" ] && [ ! -e "/etc/kvm.disk0" ] || return 0
-	[ ! -e "/sys/class/block/${DISK}p3" ] || return 0
-	is_root_device ${DISK}p2 || return 0
-	# Not on a card that ends with the system partition.
-	[ "$(sectors $DISK size)" -gt $((ROOT_END + 409600)) ] || return 0
-	: > "/etc/kvm.disk0"
-	echo "making the data partition"
-	parted -s "/dev/$DISK" "mkpart primary 8193MB 100%" || return 1
-	i=0
-	while [ ! -e "/sys/class/block/${DISK}p3" ]; do
-		i=$((i + 1))
-		[ $i -le 5 ] || return 1
-		sleep 1
-	done
-	# Without discarding the blocks first: that can take minutes, and the
-	# network starts after this.
-	mkfs.exfat -K "/dev/${DISK}p3"
-}
-
-mount_data() {
-	[ -e "/sys/class/block/${DISK}p3" ] || return 0
-	! is_root_device ${DISK}p3 || return 0
-	mkdir -p "/data"
-	! mounted /data || return 0
-	# The partition is the virtual disk. While it is shared as a writable disk
-	# the host is the only writer, so it is read-only here.
-	if [ -e "/boot/usb.disk0" ] && [ ! -e "/boot/usb.disk0.ro" ] && [ ! -s "/boot/usb.disk0" ]; then
-		mount -o ro "/dev/${DISK}p3" "/data"
-	else
-		mount "/dev/${DISK}p3" "/data"
-	fi
 }
 
 case "${1:-}" in
@@ -72,8 +28,6 @@ start)
 	mounted /sys/kernel/debug || mount -t debugfs debugfs "/sys/kernel/debug"
 
 	grow_root
-	make_data || echo "cannot make the data partition" >&2
-	mount_data || echo "cannot mount /data" >&2
 
 	# /etc/resolv.conf is a link into RAM; the server writes through it.
 	[ ! -e "/boot/resolv.conf" ] || cat "/boot/resolv.conf" > "/etc/resolv.conf"
@@ -85,7 +39,6 @@ start)
 	mounted /sys/kernel/config
 	;;
 stop)
-	! mounted /data || umount "/data"
 	! mounted /boot || umount "/boot"
 	;;
 *)

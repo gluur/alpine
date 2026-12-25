@@ -24,7 +24,6 @@ device-mapper-libs=2.03.44-r1
 e2fsprogs=1.47.4-r0
 e2fsprogs-extra=1.47.4-r0
 e2fsprogs-libs=1.47.4-r0
-exfatprogs=1.4.5-r0
 hostapd=2.12.1-r0
 hostapd-openrc=2.12.1-r0
 i2c-tools=4.4-r3

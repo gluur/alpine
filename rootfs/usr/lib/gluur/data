@@ -1,0 +1,170 @@
+#!/bin/sh
+# The data partition: the rest of the card behind the system, ext4, on /data.
+#
+# data start   make it if there is none, check it and mount it
+# data stop    unmount it
+# data erase   make it anew. EVERYTHING ON IT IS LOST.
+#
+# The power may go at any moment. The order is therefore: a note on the system
+# partition ($NEW, with the place), the entry in the partition table, the file
+# system, the note goes, the first mount. So:
+#
+# - with a note, the partition was never in use, and making it can start again;
+# - without a note, nothing here ever formats it.
+#
+# As a second lock, a file system of ours that was mounted before is kept even
+# with a note. That also keeps the data when a new image was written to the
+# same card, which takes away the entry in the partition table only.
+#
+# Nothing here is needed for the start of the system.
+. /usr/lib/gluur/common.sh
+DISK=mmcblk0
+PART=${DISK}p3
+DEV=/dev/$PART
+LABEL=GLUUR-DATA
+STATE=/var/lib/gluur
+NEW=$STATE/new-data
+LEAST=524288       # 256 MB, in sectors of 512 bytes
+MOST=4294967295    # what the partition table can say
+export LC_ALL=C
+
+say() {
+	echo "/data: $*"
+	logger -t gluur "/data: $*" 2> /dev/null || :
+}
+
+there() { [ -e "/sys/class/block/$PART" ]; }
+place() { echo "$(sectors $PART start) $(sectors $PART size)"; }
+
+# See hide.
+show() {
+	# shellcheck disable=SC2046 # major and minor
+	[ -b "$DEV" ] || mknod -m 600 "$DEV" b $(tr ':' ' ' < "/sys/class/block/$PART/dev")
+}
+
+# The Go server can give the whole partition to the attached computer as a USB
+# disk, by this name. Without the name it cannot; what is mounted stays.
+hide() { rm -f "$DEV"; }
+
+add_partition() {
+	if ! is_root_device ${DISK}p2; then
+		say "not made: the system does not run from partition 2 of the card"
+		return 1
+	fi
+	start=$((($(sectors ${DISK}p2 start) + $(sectors ${DISK}p2 size) + 2047) / 2048 * 2048))
+	end=$(sectors $DISK size)
+	[ "$end" -le $MOST ] || end=$MOST
+	count=$(((end - start) / 2048 * 2048))
+	if [ $count -lt $LEAST ]; then
+		say "not made: the card is too small. Use one of 4 GB or more; this one has $((end / 2048)) MB"
+		return 1
+	fi
+	say "making the partition, $((count / 2048)) MB"
+	mkdir -p "$STATE"
+	echo "$start $count" > "$NEW.tmp"
+	sync
+	mv "$NEW.tmp" "$NEW"
+	sync
+	# One sector is written, so the entry is there or not.
+	parted -s "/dev/$DISK" "mkpart primary ext4 ${start}s $((start + count - 1))s" ||
+		say "parted reports an error"
+	i=0
+	while ! there; do
+		i=$((i + 1))
+		if [ $i -gt 5 ]; then
+			say "not made: the partition does not appear"
+			return 1
+		fi
+		sleep 1
+	done
+}
+
+# A file system of ours that was mounted before, and fits.
+used() {
+	dumpe2fs -h "$DEV" 2> /dev/null | awk -F ': *' -v label="$LABEL" -v room="$(sectors $PART size)" '
+		$1 == "Filesystem volume name" { name = $2 }
+		$1 == "Last mount time" { mounted = $2 }
+		$1 == "Block count" { blocks = $2 }
+		$1 == "Block size" { size = $2 }
+		END { exit !(name == label && mounted != "" && mounted != "n/a" && blocks * (size / 512) <= room) }'
+}
+
+# Repairs only what is safe, and is quick when all is well. Without a good
+# superblock e2fsck would look for old copies of it, and write to a partition
+# that by now has another file system. So that is not left to it.
+check() {
+	dumpe2fs -h "$DEV" > /dev/null 2>&1 || return 1
+	e2fsck -p "$DEV"
+	[ $? -le 1 ] # 0: no errors, 1: errors corrected
+}
+
+format() {
+	if [ "$(cat "$NEW")" != "$(place)" ]; then
+		say "partition 3 is not the one that was to be made: not formatted"
+	elif used; then
+		say "kept the data that was on this card"
+	else
+		say "formatting"
+		# Without discarding the blocks first, which can take minutes. Few inodes:
+		# this is for large files.
+		mke2fs -q -F -t ext4 -L "$LABEL" -m 0 -i 1048576 -J size=32 -e remount-ro \
+			-O ^orphan_file,^metadata_csum_seed -E nodiscard "$DEV" || return 1
+		blockdev --flushbufs "$DEV"
+	fi
+	rm "$NEW"
+	sync
+}
+
+start() {
+	! mountpoint -q /data || return 0
+	mkdir -p /data
+	# Without the partition nothing may land here: it would fill the system.
+	chattr +i /data 2> /dev/null
+	if ! there; then
+		add_partition || return 1
+	fi
+	if is_root_device $PART; then
+		say "not used: partition 3 is the system"
+		return 1
+	fi
+	show
+	if [ -e "$NEW" ]; then
+		if ! format; then
+			say "not made: formatting failed, the next start tries again"
+			return 1
+		fi
+	fi
+	if ! check || ! mount -t ext4 -o nosuid,nodev,noexec,noatime "$DEV" /data; then
+		say "NOT USED: partition 3 is damaged or has another file system. Nothing was formatted. See 'Data partition' in the README"
+		return 1
+	fi
+	hide
+	say "$(df -m /data | awk 'NR == 2 {print $4 " MB free of " $2}')"
+}
+
+stop() {
+	! mountpoint -q /data || umount /data || return 1
+	! there || show
+}
+
+case "${1:-}" in
+start) start ;;
+stop) stop ;;
+erase)
+	stop || exit 1
+	if there; then
+		mkdir -p "$STATE"
+		place > "$NEW.tmp"
+		sync
+		mv "$NEW.tmp" "$NEW"
+		sync
+		dd if=/dev/zero of="$DEV" bs=4096 count=1 2> /dev/null
+		blockdev --flushbufs "$DEV"
+	fi
+	start
+	;;
+*)
+	echo "usage: $0 start|stop|erase" >&2
+	exit 2
+	;;
+esac

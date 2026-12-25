@@ -13,7 +13,7 @@ build "$work/a.tar.gz" || fail "$(cat "$work/log")"
 build "$work/b.tar.gz" || fail "$(cat "$work/log")"
 cmp "$work/a.tar.gz" "$work/b.tar.gz" || fail "two builds differ"
 tar -tzf "$work/a.tar.gz" > "$work/list"
-for f in sbin/init bin/bbsuid sbin/openrc usr/sbin/sshd usr/sbin/i2cdetect usr/sbin/mkfs.exfat usr/sbin/parted \
+for f in sbin/init bin/bbsuid sbin/openrc usr/sbin/sshd usr/sbin/i2cdetect sbin/mke2fs usr/sbin/parted \
 	usr/sbin/iptables usr/sbin/udhcpd sbin/devmem kvmapp/kvm_system/kvm_system etc/init.d/gluur \
 	etc/init.d/S03usbdev kvmapp/system/init.d/S98tailscaled usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
 	has "$f"
@@ -23,6 +23,13 @@ tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && f
 [ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
 
 [ "$(tar -tvzf "$work/a.tar.gz" | grep -cE '^drwxrwxrwt .* \./(var/)?tmp/$')" = 2 ] || fail "mode of /tmp and /var/tmp"
+
+for role in web:8101 video:8102 input:8103 drive:8104; do
+	name=gluur-${role%:*} id=${role#*:}
+	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"
+	tar -xzOf "$work/a.tar.gz" ./etc/group | grep -qx "$name:x:$id:" || fail "group $name"
+	tar -xzOf "$work/a.tar.gz" ./etc/shadow | grep -q "^$name:!:" || fail "$name is not locked"
+done
 
 v=$work/vendor
 mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x" "$work/server/web"

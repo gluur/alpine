@@ -95,6 +95,11 @@ account avahi 86 "Avahi"
 account messagebus 101 "D-Bus"
 account klogd 102 "klogd"
 account wpa_supplicant 103 "wpa_supplicant"
+# The roles of the Rust server, by the numbers that it uses.
+account gluur-web 8101 "Gluur web"
+account gluur-video 8102 "Gluur video"
+account gluur-input 8103 "Gluur input"
+account gluur-drive 8104 "Gluur drive"
 grep -q '^root:[*!]' "$root/etc/shadow" || die "root is not locked"
 
 # busybox-extras: only the applet we call
@@ -133,7 +138,7 @@ runlevel() { # runlevel, services
 runlevel sysinit devfs sysfs dmesg
 runlevel boot root localmount bootmisc hostname swclock sysctl seedrng loopback syslog klogd \
 	gluur-fs gluur-bootlog-early gluur-kmod gluur-identity gluur-usb gluur-board
-runlevel default gluur-eth gluur-ssh gluur gluur-wifi gluur-optional ntpd gluur-bootlog
+runlevel default gluur-eth gluur-ssh gluur-data gluur gluur-wifi gluur-optional ntpd gluur-bootlog
 runlevel shutdown killprocs savecache mount-ro
 
 copy() { # source, target; without links, so that nothing points outside

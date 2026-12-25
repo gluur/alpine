@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+description="The data partition on /data"
+
+depend() {
+	need gluur-fs
+	# Whatever happens here, network and SSH are there first.
+	after gluur-eth gluur-ssh gluur-usb
+	before gluur
+}
+
+start() {
+	ebegin "Preparing the data partition"
+	/usr/lib/gluur/data start
+	eend $? "The system runs without /data"
+	return 0
+}
+
+stop() {
+	ebegin "Unmounting /data"
+	/usr/lib/gluur/data stop
+	eend $?
+}

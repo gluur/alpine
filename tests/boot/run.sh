@@ -20,7 +20,7 @@ mkdir -p "$r/kvmapp/server/web" "$r/kvmapp/kvm_system"
 cp "$work/standin" "$r/kvmapp/server/NanoKVM-Server"
 cp "$work/standin" "$r/kvmapp/kvm_system/kvm_system"
 echo x > "$r/usr/share/fw_vcodec/coda980.bin"
-for name in kmod board identity usb-gadget usbnet eth wifi; do
+for name in kmod board identity usb-gadget usbnet eth wifi data; do
 	printf '#!/bin/sh\necho "%s $*" >> /order\n' "$name" > "$r/usr/lib/gluur/$name"
 done
 for d in null zero random urandom; do : > "$r/dev/$d"; done
@@ -36,7 +36,7 @@ sed -i 's/avahi -D/avahi -D --no-drop-root --no-chroot/' "$r/etc/init.d/S50avahi
 
 # A module that does not load, an unknown chip number, a board that is not
 # recognised: network, SSH and the server still have to start.
-for name in kmod identity usb-gadget board; do
+for name in kmod identity usb-gadget board data; do
 	[ -z "${BROKEN:-}" ] || echo "exit 1" >> "$r/usr/lib/gluur/$name"
 done
 
@@ -84,6 +84,7 @@ cat > "$work/want" <<-'EOF'
 	usbnet start
 	board start
 	eth start
+	data start
 	start kvm_system cwd=/ hw= qp=
 	start NanoKVM-Server cwd=/kvmapp/server hw=1 qp=20
 EOF
@@ -96,6 +97,7 @@ once="stop NanoKVM-Server,stop kvm_system,start kvm_system,start NanoKVM-Server,
 twice="stop NanoKVM-Server,stop kvm_system,start NanoKVM-Server,start kvm_system,"
 rest=$(sed "s/$twice/$once/g" "$work/second")
 [ "$rest" = "$once$once" ] || fail "restart: $rest"
+sed '1,/^shutdown$/d' "$work/order" | grep -E '^(stop NanoKVM|data)' | cut -d ' ' -f 1,2 | tr '\n' ',' | grep -q '^stop NanoKVM-Server,data stop,$' || fail "/data goes before the server"
 sed '1,/^shutdown$/d' "$work/order" | grep -q '^stop NanoKVM-Server signal=2' || fail "server not stopped by SIGINT at shutdown"
 grep -q 'hello from NanoKVM-Server' "$work/log" || fail "the server's output is not in the log"
 grep -q '^avahi runs$' "$work/log" || fail "no avahi"

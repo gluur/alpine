@@ -7,6 +7,12 @@ depend() {
 }
 
 start() {
+	# shellcheck disable=SC1091
+	. /usr/lib/gluur/common.sh
+	if usb_by_server; then
+		einfo "The server defines the USB device (/etc/conf.d/gluur)"
+		return 0
+	fi
 	ebegin "Starting the USB gadget"
 	# The content of this file is the mode that the web page chose.
 	/etc/init.d/S03usbdev start
@@ -16,6 +22,9 @@ start() {
 }
 
 stop() {
+	# shellcheck disable=SC1091
+	. /usr/lib/gluur/common.sh
+	! usb_by_server || return 0
 	ebegin "Stopping the USB gadget"
 	/usr/lib/gluur/usbnet stop
 	/etc/init.d/S03usbdev stop

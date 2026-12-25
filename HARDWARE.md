@@ -46,7 +46,8 @@ board once, as upstream does.
 - `usb-gadget`: `/proc/cviusb/otg_role`; `restart_phy` rebinds `4340000.usb`.
 - `kmod`: loads the modules. `soph_mipi_rx` gets `lt_int=1` if it has that
   parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
-- `fs`: may grow partition 2 and create partition 3 of `/dev/mmcblk0`.
+- `fs`: grows the file system of partition 2 of `/dev/mmcblk0`, not the partition.
+- `data`: makes, formats and mounts partition 3.
 - `/dev/watchdog` is not used.
 
 ## Left out on purpose

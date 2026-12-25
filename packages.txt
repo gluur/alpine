@@ -3,7 +3,6 @@ avahi
 busybox-extras
 ca-certificates-bundle
 e2fsprogs-extra
-exfatprogs
 hostapd
 i2c-tools
 iptables

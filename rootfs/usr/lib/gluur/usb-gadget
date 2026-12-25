@@ -87,16 +87,18 @@ network_functions() {
 	[ -L os_desc/c.1 ] || ln -s configs/c.1 os_desc
 }
 
+# An empty drive, for the images that the server puts in. A file name in
+# /boot/usb.disk0 puts that image in from the start. The card itself and its
+# partitions are never shown to the host.
 disk_function() {
 	have usb.disk0 || return
 	disk=$(cat "/boot/usb.disk0")
-	if [ -z "$disk" ]; then
-		disk=/dev/mmcblk0p3
-		if is_root_device mmcblk0p3; then
-			echo "partition 3 is the root file system: not shared"
-			return
-		fi
-	fi
+	case "$(readlink -f "${disk:-/}")" in
+	/dev/*)
+		echo "$disk is not shown to the host"
+		disk=
+		;;
+	esac
 	dir functions/mass_storage.disk0
 	use functions/mass_storage.disk0
 	lun=functions/mass_storage.disk0/lun.0
@@ -105,7 +107,7 @@ disk_function() {
 	if have usb.disk0.ro; then put 1 $lun/ro; else put 0 $lun/ro; fi
 	put 0 $lun/cdrom
 	put "NanoKVM USB Mass Storage0520" $lun/inquiry_string
-	put "$disk" $lun/file
+	[ -z "$disk" ] || put "$disk" $lun/file
 }
 
 bind() {
@@ -158,6 +160,11 @@ stop() {
 	put '' "$G/UDC"
 	put host "/proc/cviusb/otg_role"
 }
+
+if usb_by_server; then
+	echo "the server defines the USB device, not this script"
+	exit 0
+fi
 
 case "$mode" in
 normal | hid-only) ;;

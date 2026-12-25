@@ -211,6 +211,7 @@ tree() { # every attribute and link with its content
 		find sys/kernel/config -type l -exec sh -c 'for f; do echo "$f -> $(readlink "$f")"; done' _ {} +) | sort
 }
 count=0
+partition=$(printf '/dev/mmcblk0p3\n' | od -An -v -tx1 | tr -d ' \n')
 names='sys/kernel/config/usb_gadget/g0/strings/0x409/(manufacturer|product)'
 for mode in S03usbdev S03usbhid; do
 	for flags in "" "BIOS" "usb.notwakeup" "usb.ncm" "usb.rndis0" "usb.ncm usb.rndis0" "usb.disk0" \
@@ -229,7 +230,10 @@ for mode in S03usbdev S03usbhid; do
 				for action in $actions; do in_root $script "$action" > "$work/log" 2>&1 || :; done
 				tree > "$work/$side"
 			done
-			# The only difference: the names of the maker and the product.
+			# An empty /boot/usb.disk0 meant partition 3: it is never shown.
+			sed -i "s,^\(sys/kernel/config/.*/lun.0/file\) $partition\$,,; /^\$/d" "$work/a"
+			! grep -q "$partition" "$work/b" || fail "partition 3 is shown: $mode, $flags"
+			# The only other difference: the names of the maker and the product.
 			[ "$(grep -cE "$names" "$work/a")" = 2 ] && [ "$(grep -cE "$names" "$work/b")" = 2 ] || fail "usb: names"
 			sed -i -E "s,^($names) (7369706565640a|4e616e6f4b564d0a)\$,\1 476c7575720a," "$work/a" # sipeed, NanoKVM: Gluur
 			same "usb: $mode, $flags, $actions"
@@ -250,22 +254,58 @@ for mode in S03usbdev S03usbhid; do
 			trace $script start | grep '^/sys/kernel/config' | sort > "$work/$side"
 		done
 		sed -i -E 's,^(/sys/kernel/config/usb_gadget/g0/strings/0x409/(manufacturer|product)) .*,\1 "Gluur\\n",' "$work/a"
+		sed -i '/lun.0\/file "\/dev\/mmcblk0p3/d' "$work/a"
 		same "usb writes: $mode, $flags"
 		grep -q 'report_desc ".\{60,\}"' "$work/b" || fail "no HID descriptor in the trace"
 	done
 done
 tracer=
+for disk in /dev/mmcblk0p3 /dev/mmcblk0 /data/link; do
+	usb_root
+	mkdir -p "$r/data"
+	ln -s /dev/mmcblk0p3 "$r/data/link"
+	echo $disk > "$r/boot/usb.disk0"
+	in_root $I/S03usbdev start > "$work/log" 2>&1 || :
+	[ -d "$r/sys/kernel/config/usb_gadget/g0/functions/mass_storage.disk0" ] || fail "no drive"
+	[ ! -s "$r/sys/kernel/config/usb_gadget/g0/functions/mass_storage.disk0/lun.0/file" ] || fail "$disk is shown to the host"
+done
+for script in S03usbdev S03usbhid; do
+	for action in start stop restart stop_start restart_phy; do
+		usb_root
+		sed -i 's/^usb_by_server=no$/usb_by_server=yes/' "$r/etc/conf.d/gluur"
+		in_root $I/$script $action > "$work/log" 2>&1 || fail "usb_by_server: $(cat "$work/log")"
+		[ -z "$(find "$r/sys/kernel/config/usb_gadget" "$r/sys/bus/platform/drivers/dwc2" -mindepth 1)" ] && [ ! -s "$r/proc/cviusb/otg_role" ] ||
+			fail "$script $action touches the server's USB device"
+	done
+done
+echo "ok: no part of the card is shown to the host; with usb_by_server=yes the scripts do nothing"
 echo "ok: and with the same single writes, the HID descriptors in one piece"
 echo "ok: usb-gadget leaves the same gadget as S03usbdev and S03usbhid, but for maker and product, in $count cases"
 
-# --- file systems: nothing is formatted that exists
-fs_root() { # partitions "name:major:minor:start:size", root device number
-	new_root parted mkfs.exfat resize2fs mount umount swapon sleep
+# --- file systems. tests/qemu.py of the image repository does this for real.
+fs_root() { # partitions "name:major:minor:start:size", root device number, blocks of the system
+	new_root parted mke2fs resize2fs mount umount swapon sleep sync e2fsck blockdev mknod chattr logger
 	stub mountpoint <<-EOF
 		case "\$1 \$2" in
 		"-d /") echo $2 ;;
 		*) exit 1 ;;
 		esac
+	EOF
+	stub dumpe2fs <<-EOF
+		case "\$2" in
+		*p2) echo "Block count:              ${3:-65536}" ;;
+		*) cat /super 2> /dev/null; exit ${unreadable:-0} ;;
+		esac
+	EOF
+	# The kernel shows the new partition where parted was told to make it.
+	stub parted <<-'EOF'
+		[ "$1 $2" = "-s /dev/mmcblk0" ] || exit 1
+		set -- $3
+		p=/sys/class/block/mmcblk0p3
+		mkdir -p $p
+		echo 179:3 > $p/dev
+		echo "${4%s}" > $p/start
+		echo $((${5%s} - ${4%s} + 1)) > $p/size
 	EOF
 	for p in $1; do
 		IFS=: read -r name major minor first size <<-EOF
@@ -277,46 +317,76 @@ fs_root() { # partitions "name:major:minor:start:size", root device number
 		echo "$size" > "$r/sys/class/block/$name/size"
 	done
 }
-fs_calls() { trace /usr/lib/gluur/fs start | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mkfs|resize|mount |swapon)' > "$work/b" || :; }
+calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mke2fs|resize|mount |swapon|e2fsck)' > "$work/b" || :; }
 big="mmcblk0:179:0:0:62333952"
-p2small="mmcblk0p2:179:2:32768:1600000"
-p2full="mmcblk0p2:179:2:32768:15967232"
-p3="mmcblk0p3:179:3:16001024:46332928"
+p2="mmcblk0p2:179:2:65536:4194304"
+p3="mmcblk0p3:179:3:4259840:58073088"
+new=var/lib/gluur/new-data
 
-fs_root "$big $p2small" 179:2
-fs_calls
-grep -q '^parted ---pretend-input-tty /dev/mmcblk0 resizepart 2 8192MB$' "$work/b" || fail "root not grown: $(cat "$work/b")"
-! grep -q mkfs "$work/b" || fail "data made without usb.disk0"
+fs_root "$big $p2" 179:2
+calls /usr/lib/gluur/fs start
+grep -q '^resize2fs /dev/mmcblk0p2$' "$work/b" || fail "system not grown: $(cat "$work/b")"
+! grep -qE '^(parted|mke2fs)' "$work/b" || fail "fs changes partitions"
+fs_root "$big $p2" 179:2 524288
+calls /usr/lib/gluur/fs start
+! grep -q '^resize2fs' "$work/b" || fail "system grown twice"
 
-fs_root "$big $p2full" 179:2
-: > "$r/boot/usb.disk0"
-stub parted <<-'EOF'
-	case "$*" in *mkpart*) mkdir -p /sys/class/block/mmcblk0p3; echo 179:3 > /sys/class/block/mmcblk0p3/dev ;; esac
+data_case() { # what, expected: made kept refused
+	calls /usr/lib/gluur/data start
+	made=no mounted=no
+	grep -q '^mke2fs .*/dev/mmcblk0p3$' "$work/b" && made=yes
+	grep -q '^mount -t ext4 -o nosuidnodevnoexecnoatime /dev/mmcblk0p3 /data$' "$work/b" && mounted=yes
+	case "$2" in
+	made) want="yes yes" ;;
+	kept) want="no yes" ;;
+	refused) want="no no" ;;
+	esac
+	[ "$made $mounted" = "$want" ] || fail "data: $1: $(cat "$work/b" "$work/log")"
+	grep -q '^/data: ' "$work/log" || fail "data: $1: nothing in the log"
+	[ "$2" = refused ] || [ ! -e "$r/$new" ] || fail "data: $1: the note is still there"
+}
+used="Filesystem volume name:   GLUUR-DATA
+Last mount time:          Fri Dec 25 12:00:00 2026
+Block count:              7259136
+Block size:               4096"
+fs_root "$big $p2" 179:2
+data_case "empty card" made
+grep -q '^parted -s /dev/mmcblk0 mkpart primary ext4 4259840s 62332927s$' "$work/b" || fail "place: $(cat "$work/b")"
+fs_root "$big $p2 $p3" 179:2
+mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"
+data_case "cut while formatting" made
+fs_root "$big $p2 $p3" 179:2
+mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"; echo "$used" > "$r/super"
+data_case "a note, but in use before" kept
+fs_root "$big $p2" 179:2
+echo "$used" > "$r/super"
+data_case "new image on a used card" kept
+fs_root "$big $p2 $p3" 179:2
+mkdir -p "$r/var/lib/gluur"; echo "4259840 1000" > "$r/$new"
+data_case "a note for another place" kept
+fs_root "$big $p2 $p3" 179:2
+data_case "no note" kept
+fs_root "$big $p2 $p3" 179:2
+stub e2fsck <<-'EOF'
+	exit 4
 EOF
-fs_calls
-grep -q '^mkfs.exfat -K /dev/mmcblk0p3$' "$work/b" || fail "data not made: $(cat "$work/b")"
-grep -q '^mount -o ro /dev/mmcblk0p3 /data$' "$work/b" || fail "data not read-only: $(cat "$work/b")"
-! grep -q resizepart "$work/b" || fail "root grown twice"
-
-for flag in "" usb.disk0; do # a new system beside existing data, as on a first start
-	fs_root "$big $p2small $p3" 179:2
-	[ -z "$flag" ] || : > "$r/boot/$flag"
-	fs_calls
-	! grep -qE 'mkfs|parted|resize' "$work/b" || fail "touched a card with data: $(cat "$work/b")"
-	grep -q '/dev/mmcblk0p3 /data$' "$work/b" || fail "data not mounted"
+data_case "damaged" refused
+unreadable=1
+fs_root "$big $p2 $p3" 179:2
+unreadable=0
+data_case "another file system" refused
+! grep -q '^e2fsck' "$work/b" || fail "e2fsck on another file system"
+fs_root "$big $p2 $p3" 179:3
+data_case "started from partition 3" refused
+fs_root "$big" 0:30
+data_case "not started from the card" refused
+for size in 3872256 4259840 4782080; do
+	fs_root "mmcblk0:179:0:0:$size mmcblk0p2:179:2:65536:$((size < 4259840 ? size - 65536 : 4194304))" 179:2
+	data_case "small card, $size" refused
+	! grep -q '^parted' "$work/b" || fail "partition on a small card"
+	grep -q 'card is too small' "$work/log" || fail "small card: $(cat "$work/log")"
 done
-
-fs_root "$big $p2small $p3" 179:3 # started from partition 3
-: > "$r/boot/usb.disk0"
-fs_calls
-! grep -qE 'mkfs|parted|resize|p3' "$work/b" || fail "touched its own root: $(cat "$work/b")"
-
-fs_root "mmcblk0:179:0:0:15000000 mmcblk0p2:179:2:32768:1600000" 179:2 # small card
-: > "$r/boot/usb.disk0"
-fs_calls
-grep -q 'resizepart 2 100%$' "$work/b" || fail "small card not grown"
-! grep -qE 'mkpart|mkfs' "$work/b" || fail "data on a small card"
-echo "ok: fs grows the system once, makes /data once, and never formats an existing partition"
+echo "ok: fs grows the system once; data formats only what it just made, and says why it does not"
 
 # --- names and addresses
 new_root ip hostname

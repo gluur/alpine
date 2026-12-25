@@ -58,6 +58,19 @@ module_has_parameter() { # file, parameter
 	grep -qF "parmtype=$2:" "$1" 2> /dev/null
 }
 
+# Does the server define the USB device itself? Only one can be connected.
+usb_by_server() {
+	(
+		usb_by_server=no
+		# shellcheck disable=SC1091
+		. /etc/conf.d/gluur
+		[ "$usb_by_server" = yes ]
+	) 2> /dev/null
+}
+
+# In sectors of 512 bytes: "start" or "size" of a disk or partition.
+sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
+
 # Is this block device (a name such as mmcblk0p3) the mounted root?
 is_root_device() {
 	dev=$(cat "/sys/class/block/$1/dev" 2> /dev/null) || return 1

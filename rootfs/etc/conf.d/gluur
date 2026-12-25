@@ -1,5 +1,10 @@
 # Settings of the server, see its README.
 
+# Who defines the USB keyboard, mice and drive for the host. "no": the script
+# usb-gadget, as the Go server NanoKVM-Server needs it. "yes": the server
+# itself, as the Rust server does; the script and the USB network are then off.
+usb_by_server=no
+
 # Encoder: our own firmware
 export KVM_ENCODER_HEIGHT_PAD=1
 export KVM_H264_MINQP=20
