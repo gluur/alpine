@@ -13,7 +13,8 @@ rust_pid=/run/gluur-server-run.pid
 
 depend() {
 	need gluur-fs gluur-kmod gluur-board
-	after gluur-usb gluur-eth gluur-ssh
+	# "gluur-config" says whether the first visitor may set up the device.
+	after gluur-config gluur-usb gluur-eth gluur-ssh
 	# It keeps /data mounted in a place of its own, so it has to end first.
 	[ "${gluur_server:-go}" != rust ] || need gluur-data
 	use logger

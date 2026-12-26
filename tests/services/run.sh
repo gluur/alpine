@@ -610,9 +610,12 @@ conf_root() {
 program() { # body
 	{
 		# shellcheck disable=SC2016
-		printf '#!/bin/sh\n[ "$1 $2 $4 $6" = "import-config --from --state --system-out" ] || exit 9\n'
+		printf '#!/bin/sh\n[ "$*" != "import-config --unreadable --state /var/lib/gluur/state" ] || { echo closed >> /runs; exit 0; }\n'
+		# Never on the empty place where the partition should be.
 		# shellcheck disable=SC2016
-		printf 'from=$3 state=$5 out=$7; echo run >> /runs; echo "a secret-word"\n'
+		printf '[ "$1 $2 $3 $4 $6" = "import-config --from /run/gluur-config --system-out --state" ] && [ -L "$3" ] || { echo wrong >> /runs; exit 9; }\n'
+		# shellcheck disable=SC2016
+		printf 'from=$3 out=$5 state=$7; echo import >> /runs; echo "a secret-word"\n'
 		cat
 	} > "$r/usr/bin/gluur"
 	chmod 755 "$r/usr/bin/gluur"
@@ -624,7 +627,12 @@ conf() { # runs once and checks what must always be so
 	[ ! -e "$r/dev/mmcblk0p3" ] || fail "config: the partition can be shown to the host: $1"
 	! grep -q secret-word "$work/log" || fail "config: a secret in the log: $1"
 }
-runs() { [ "$(cat "$r/runs" 2> /dev/null | wc -l)" = "$1" ] || fail "config: $2: the program ran $(cat "$r/runs" | wc -l) times"; }
+# What the program was asked to do since the last time.
+runs() {
+	[ "$(cat "$r/runs" 2> /dev/null | tr '\n' ' ')" = "$1" ] || fail "config: $2: the program was asked for: $(cat "$r/runs"), not $1"
+	rm -f "$r/runs"
+}
+no_next() { ! grep -q '^Open https' "$r/card/result.txt" || fail "config: $1: result.txt says that the page can be used: $(cat "$r/card/result.txt")"; }
 res() { grep -qF "$1" "$r/card/result.txt" || fail "config: result.txt should say: $1: $(cat "$r/card/result.txt" "$work/log")"; }
 named() { [ "$(cat "$r/run/gluur-hostname" 2> /dev/null)" = "$1" ] || fail "config: hostname, not $1: $(cat "$work/log")"; }
 keys=$r/root/.ssh/authorized_keys
@@ -633,13 +641,21 @@ for k in k1 k2; do ssh-keygen -q -t ed25519 -N '' -C $k -f "$work/$k"; done
 
 conf_root
 conf "empty partition"
-runs 1 "without files"
+runs "import " "without files"
 [ -z "$(ls "$r/card")" ] && [ ! -e "$r/writable" ] || fail "config: writes to a card without files"
 [ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 755 700 " ] || fail "config: modes of the state"
-echo x > "$r/card/gluur.toml.txt"
-conf "wrong name"
-res "Rename gluur.toml.txt"
-rm "$r/usr/bin/gluur" "$r/card/gluur.toml.txt" "$r/card/result.txt"
+echo x > "$r/card/gluur.toml.example"
+conf "the example"
+[ ! -e "$r/writable" ] || fail "config: writes to a card with nothing but the example"
+rm "$r/card/gluur.toml.example"
+for name in gluur.toml.txt GLUUR.TXT; do
+	echo x > "$r/card/$name"
+	rm -f "$r/writable"
+	conf "wrong name"
+	[ -e "$r/writable" ] || fail "config: the program cannot say that $name is a wrong name"
+	rm "$r/card/$name"
+done
+rm "$r/usr/bin/gluur"
 conf "no program, no files"
 [ -z "$(ls "$r/card")" ] || fail "config: writes to a card without files"
 echo "secret-word" > "$r/card/gluur.toml"
@@ -661,7 +677,7 @@ conf "left by a power cut"
 echo x > "$r/card/gluur.toml"
 : > "$r/running"
 conf "server runs"
-runs 1 "server runs"
+runs "import " "server runs"
 
 conf_root
 echo x > "$r/card/gluur.toml"
@@ -672,14 +688,16 @@ named kvm-1
 # At every start, whatever is with the card
 cp "$work/k2.pub" "$keys"
 : > "$r/unreadable"
+runs "import " "all"
 conf "damaged"
+runs "closed " "cannot be mounted"
 [ "$status" = 1 ] && cmp "$keys" "$work/k1.pub" || fail "config: not applied without the partition"
 named kvm-1
 rm -r "$r/sys/class/block/mmcblk0p3"
 conf "no partition"
 [ "$status" = 0 ] || fail "config: no partition"
 named kvm-1
-runs 1 "without the partition"
+runs "" "without the partition"
 # The keys of the image stay, and nothing is written twice
 printf '%s\r\n' "$(cat "$work/k2.pub")" > "$r/boot/authorized_keys"
 conf "keys in the image"
@@ -721,18 +739,51 @@ EOF
 conf "refused"
 [ "$status" = 1 ] || fail "config: refused"
 named before
+runs "import " "refused"
+program <<-'EOF'
+	printf 'Nothing was changed, because\r\n' > "$from/result.txt"
+	exit 1
+EOF
+conf "a mistake"
+no_next "a mistake"
+# The file is gone, so the mistake is too.
+rm "$r/card/gluur.toml"
+program < /dev/null
+conf "the mistake is gone"
+! grep -q "Nothing was" "$r/card/result.txt" || fail "config: result.txt is still about the mistake"
+res "Open https://gluur.local/"
+rm -f "$r/writable" "$r/runs"
+conf "nothing new"
+[ ! -e "$r/writable" ] || fail "config: writes to the card without a reason"
+runs "import " "nothing new"
+# It ends in another way: nobody knows what was in the file.
+echo x > "$r/card/gluur.toml"
+program <<-'EOF'
+	kill -9 $$
+EOF
+conf "crashes"
+[ "$status" = 1 ] || fail "config: crashes"
+runs "import closed " "crashes"
+mv "$r/card/gluur.toml" "$r/card/Gluur.toml.txt"
+conf "crashes with a wrong name"
+runs "import closed " "crashes with a wrong name"
+rm "$r/card/Gluur.toml.txt"
+conf "crashes without a file"
+runs "import " "crashes without a file"
+echo x > "$r/card/gluur.toml"
 program <<-'EOF'
 	exec sleep 100
 EOF
 sed -i 's/^LIMIT=60 /LIMIT=1 /' "$r/usr/lib/gluur/config"
 conf "hangs"
 [ "$status" = 1 ] || fail "config: hangs"
+runs "import closed " "hangs"
 named before
 conf_root
 echo x > "$r/card/gluur.toml"
 : > "$r/readonly"
 conf "read only"
-runs 1 "read only: the program remembers what it did"
+runs "import " "read only: the program remembers what it did"
 
 # The power goes at each command after the import: it is all there at the next start
 conf_root
@@ -767,7 +818,7 @@ for at in $(seq 1 150); do
 done
 [ "$steps" -gt 8 ] && [ "$steps" -lt 150 ] || fail "config: $steps places for a cut"
 rm -rf "$work/clean"
-echo "ok: config: always runs the program, applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
+echo "ok: config: runs the program when the partition is mounted, closes the setup when it is not; applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
 
 # --- SSH, with the real sshd
 new_root

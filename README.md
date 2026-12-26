@@ -119,13 +119,15 @@ Partition 3 (FAT16, 16 MB, `GLUUR`) is optional. There the owner can put `gluur.
 start, before network, SSH and server:
 
 1. It mounts the partition on `/run/gluur-config`, read-only if there is no such
-   file, so that nothing is written then.
+   file, so that nothing is written then. If it cannot be mounted, it runs `gluur
+   import-config --unreadable --state STATE` in place of step 2.
 2. It runs `gluur import-config --from /run/gluur-config --state STATE
    --system-out STATE/system`, for at most 60 seconds and not while the server
    runs. This happens without files too, to clean up after a power cut. Files
    that were imported are removed. `gluur_program` and `gluur_state` in
    `/etc/conf.d/gluur` say where program and `STATE` are. If there is no such
-   program, the files stay as they are and `result.txt` says so.
+   program, the files stay as they are and `result.txt` says so. If it hangs or
+   crashes and there are files, `--unreadable` follows.
 3. It unmounts the partition and removes the name `/dev/mmcblk0p3`, so that the
    Go server cannot show it to the host.
 4. It checks and applies what is in `STATE/system`. This happens at every start,
@@ -136,6 +138,13 @@ start, before network, SSH and server:
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.
+
+**A mistake never leaves the device to the first visitor.** The owner may have wanted
+`[admin]`. So as long as there is no user, the page refuses the setup after a
+mistake in `gluur.toml`, with a wrong name such as `gluur.toml.txt`, or if the
+partition is there but cannot be mounted. It opens again at the next start with a
+correct file, or without one. The mark is in `STATE/web/setup-closed`, so it also
+stays after a power cut. If partition 3 is missing, everything stays as it was.
 
 ## Data partition
 
@@ -197,7 +206,8 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
 - `gluur-wifi` only loads the drivers.
 - **The first person who opens the page becomes the administrator**, unless
   `gluur.toml` on the configuration partition has `[admin]`. The owner has to do that
-  at once, on a trusted network.
+  at once, on a trusted network. With a mistake in that file nobody can, see
+  "Configuration partition".
 - `kvm_system` does not run: no display, and the button does nothing.
 
 ## Who defines the USB device

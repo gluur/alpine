@@ -5,9 +5,12 @@
 #
 # "gluur import-config" reads and checks the files, stores what is in them and
 # removes them. It runs whenever the partition can be mounted, also without
-# files, to clean up after a power cut. For root's keys, the hostname and SSH it
-# leaves files in $OUT, on the system partition. They are checked again and
-# applied at every start: the keys and the hostname here, SSH in "ssh".
+# files, to clean up after a power cut and to open the setup again. After a
+# mistake, or if the partition cannot be mounted, it closes the setup, unless
+# there is a user: the owner may have wanted [admin]. For root's keys, the
+# hostname and SSH it leaves files in $OUT, on the system partition. They are
+# checked again and applied at every start: the keys and the hostname here, SSH
+# in "ssh".
 #
 # Nothing here stops the start: whatever goes wrong is said and passed over. No
 # setting may be printed, because the start log keeps what services say.
@@ -38,24 +41,42 @@ files() {
 	return 1
 }
 
-# The program wrote what it did. This is true in any case.
+# Something that the program has to look at or to write about: also a file with
+# a wrong name, such as gluur.toml.txt.
+for_us() {
+	files || find "$CARD/" -mindepth 1 -maxdepth 1 -iname 'gluur*' ! -iname gluur.toml.example 2> /dev/null | grep -q .
+}
+
+# result.txt is still about a mistake, but the file with it is gone.
+outdated() { head -n 1 "$CARD/result.txt" 2> /dev/null | grep -q '^Nothing was'; }
+
+# Only when nothing was wrong: after a mistake nobody may set up the device.
 next_step() {
+	! outdated || printf '%s\r\n' "There is no file with settings here any more." 2> /dev/null > "$CARD/result.txt"
 	! grep -q '^Open https' "$CARD/result.txt" 2> /dev/null || return 0
 	printf '\r\n%s\r\n' "Open https://gluur.local/ in a browser. With a hostname of your own that is https://HOSTNAME.local/." \
 		"If nobody has set up this device yet, the page asks for a name and a password. Whoever does that first becomes the administrator, so do it soon." \
 		2> /dev/null >> "$CARD/result.txt"
 }
 
+# What it prints goes to RAM only, and not into the start log.
+program() { timeout -k 5 $LIMIT "$gluur_program" import-config "$@" --state "$gluur_state" < /dev/null >> /run/gluur-import.log 2>&1; }
+
+# Nobody knows whether the owner wanted [admin]. If there is no user yet, the
+# first visitor must not become the administrator then.
+close_setup() {
+	[ -x "$gluur_program" ] || return 0
+	program --unreadable || say "NOT closed: whoever opens the page first may become administrator"
+}
+
+# Only for a partition that is mounted: without gluur.toml the program opens
+# the setup.
 import() {
 	found=no
-	if files; then
-		found=yes
-		# Without files nothing is written to the card.
+	! files || found=yes
+	if for_us || outdated; then
+		# Otherwise nothing is written to the card.
 		mount -o remount,rw "$CARD" 2> /dev/null || say "the partition can only be read"
-	elif [ -e "$CARD/gluur.toml.txt" ]; then
-		say "there is a gluur.toml.txt, not a gluur.toml"
-		mount -o remount,rw "$CARD" 2> /dev/null
-		result "Nothing was imported. Rename gluur.toml.txt to gluur.toml. Windows hides the .txt unless you let it show file name extensions."
 	fi
 	if [ ! -x "$gluur_program" ]; then
 		[ $found = yes ] || return 0
@@ -63,16 +84,28 @@ import() {
 		result "Nothing was imported and no file was changed: the server on this device cannot import settings. Remove files with passwords or keys from this partition."
 		return 0
 	fi
-	# What it prints goes to RAM only, and not into the start log.
-	timeout -k 5 $LIMIT "$gluur_program" import-config --from "$CARD" --state "$gluur_state" --system-out "$OUT" \
-		< /dev/null > /run/gluur-import.log 2>&1
+	program --from "$CARD" --system-out "$OUT"
 	status=$?
-	[ $found = no ] || next_step
-	if [ $status != 0 ]; then
-		say "NOT imported (status $status), see result.txt on the partition"
+	case $status in
+	0) ;;
+	1)
+		say "NOT imported, see result.txt on the partition"
 		return 1
+		;;
+	*)
+		# It hung or crashed, so it did not say what is in the file.
+		say "NOT imported: the program ended with $status"
+		! for_us || close_setup
+		return 1
+		;;
+	esac
+	if [ $found = yes ]; then
+		say "imported"
+		next_step
+	elif outdated; then
+		next_step
 	fi
-	[ $found = no ] || say "imported"
+	return 0
 }
 
 look() {
@@ -86,6 +119,7 @@ look() {
 		say "NOT imported: the server is running"
 		return 1
 	fi
+	: > /run/gluur-import.log
 	mkdir -p "$CARD"
 	show_node $PART
 	# To look, without writing to the card.
@@ -96,6 +130,7 @@ look() {
 		umount "$CARD" || umount -l "$CARD"
 	else
 		say "the configuration partition is damaged or has another file system"
+		close_setup
 		status=1
 	fi
 	# As with /data: the Go server cannot give it to the attached computer.
