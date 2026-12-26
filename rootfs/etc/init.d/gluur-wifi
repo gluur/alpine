@@ -22,12 +22,21 @@ start() {
 		einfo "No Wi-Fi card"
 		return 0
 	fi
+	# shellcheck disable=SC1091
+	. /usr/lib/gluur/common.sh
+	if rust_server; then
+		einfo "The server connects it"
+		return 0
+	fi
 	ebegin "Starting Wi-Fi"
 	/etc/init.d/S30wifi start
 	eend $?
 }
 
 stop() {
+	# shellcheck disable=SC1091
+	. /usr/lib/gluur/common.sh
+	! rust_server || return 0
 	ebegin "Stopping Wi-Fi"
 	/etc/init.d/S30wifi stop
 	eend $?

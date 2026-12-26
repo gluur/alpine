@@ -1,0 +1,78 @@
+#!/bin/sh
+# Runs the Rust server and starts it again when it ends, later each time. SIGTERM
+# ends both. Only one server may use the video hardware, so this first waits for
+# all processes of the last one.
+. /usr/lib/gluur/common.sh
+LEAST=5    # seconds until the next try
+MOST=300   # the longest, and also how long a server has to run to count as good
+PATIENCE=25
+gluur_program=/usr/bin/gluur gluur_state=/var/lib/gluur/state
+gluur_versions='' gluur_listen=0.0.0.0:443 gluur_usb_id='' gluur_board='' gluur_options=''
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+child='' ending=no
+ALL='^[^ ]+ (run|serve|role [a-z]+) --'
+
+stop() {
+	ending=yes
+	[ -z "$child" ] || kill "$child" 2> /dev/null
+}
+trap stop TERM INT
+
+board() {
+	if [ -n "$gluur_board" ]; then
+		echo "$gluur_board"
+		return
+	fi
+	case $(first_line /etc/kvm/hw) in
+	alpha | beta) echo nanokvm-cube ;;
+	pcie) echo nanokvm-pcie ;;
+	*) return 1 ;;
+	esac
+}
+
+# The processes end by themselves when the first one is gone.
+finish() {
+	i=0
+	while pgrep -f "$ALL" > /dev/null; do
+		i=$((i + 1))
+		[ $i != $PATIENCE ] || { echo "server: killed"; pkill -KILL -f "$ALL"; }
+		if [ $i -gt $((PATIENCE + 5)) ]; then
+			echo "server: a process hangs in a driver; only a restart of the device helps"
+			return
+		fi
+		sleep 1
+	done
+}
+
+pause=$LEAST
+while [ $ending = no ]; do
+	begin=$(cut -d . -f 1 /proc/uptime)
+	if [ ! -x "$gluur_program" ]; then
+		echo "server: there is no $gluur_program"
+	elif ! name=$(board); then
+		echo "server: not started, the type of this board is not known"
+	else
+		set -- run --board "$name" --state "$gluur_state" --listen "$gluur_listen" --network on
+		[ -z "$gluur_versions" ] || set -- "$@" --versions "$gluur_versions"
+		[ -z "$gluur_usb_id" ] || set -- "$@" --usb-id "$gluur_usb_id"
+		# Always this folder: without the partition nothing can be made in it, and
+		# the server then has no images, instead of filling the system.
+		set -- "$@" --images /data/images
+		/usr/lib/gluur/net-guard release
+		# shellcheck disable=SC2086 # several options
+		"$gluur_program" "$@" $gluur_options < /dev/null &
+		child=$!
+		[ $ending = no ] || kill $child 2> /dev/null
+		while kill -0 $child 2> /dev/null; do wait $child; done
+		child=''
+		finish
+	fi
+	[ $ending = no ] || break
+	[ $(($(cut -d . -f 1 /proc/uptime) - begin)) -lt $MOST ] || pause=$LEAST
+	echo "server: ended, starts again in $pause s"
+	sleep $pause &
+	wait $!
+	pause=$((pause * 2))
+	[ $pause -le $MOST ] || pause=$MOST
+done

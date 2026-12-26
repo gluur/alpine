@@ -154,6 +154,30 @@ The host never sees the partition as a disk. The Go server could do that, by the
 name of its device, so the name goes away while `/data` is mounted; its web
 page then shows an error. `/usr/lib/gluur/data stop` unmounts and brings it back.
 
+## The Rust server
+
+The archive is for either server. `gluur_server` in `/etc/conf.d/gluur` says which
+one runs: `go` (as it comes) or `rust`. For `rust` an image needs four more
+things, which the `image` repository does: the program as `/usr/bin/gluur`,
+`usb_by_server=yes`, `/etc/resolv.conf` as a link to
+`/run/gluur-net/resolv.conf`, and links to `ip`, `udhcpc` and `wpa_supplicant` in
+`/usr/bin`, because the server starts them without a `PATH`. Then:
+
+- `server-run` starts `gluur run` with HTTPS on port 443, `--network on`, the
+  images in `/data/images` and the updates in `/var/lib/gluur/versions`. The board
+  comes from `/etc/kvm/hw`. When the server ends, it starts again after 5
+  seconds, and later each time, up to 5 minutes.
+- `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
+  somebody puts in a USB number that they may use.
+- The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
+  network process is not there for a minute, Ethernet starts with `eth`, that is
+  with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
+  start. An address that the server left behind stays, but nobody renews it.
+- `gluur-wifi` only loads the drivers.
+- Without `[admin]` in `gluur.toml` the server makes a code for the first login. It is
+  in `logread` and nowhere else, so that needs SSH.
+- `kvm_system` does not run: no display, and the button does nothing.
+
 ## Who defines the USB device
 
 Only one USB device can be connected, so either the script or the server defines
@@ -227,6 +251,7 @@ The `image` repository makes one. What it relies on:
     tests/make-root.sh DIR              # x86-64 root for the next two
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
+    ROOT=DIR tests/rust/run.sh          # what is around the Rust server
     ALPINE_ROOT=DIR tests/kvm_system/run.sh
     tests/rootfs.sh                     # contents of the archive
 

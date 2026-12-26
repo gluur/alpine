@@ -1,5 +1,21 @@
 # Settings of the server, see its README.
 
+# Which server runs. "go": NanoKVM-Server with kvm_system. "rust": the program
+# gluur, which then manages the network too. It needs usb_by_server=yes, and
+# /etc/resolv.conf as a link to /run/gluur-net/resolv.conf.
+gluur_server=go
+# Where the Rust server listens: HTTPS (TCP), and WebRTC (UDP)
+gluur_listen=0.0.0.0:443
+# Its installed updates
+gluur_versions=/var/lib/gluur/versions
+# The numbers of its USB device, such as 1234:abcd. Use only numbers that you
+# may use. Empty: the host sees no keyboard, mouse and drive.
+gluur_usb_id=
+# Empty: from the type that "board" found
+gluur_board=
+# More options for "gluur run", separated by spaces
+gluur_options=
+
 # Who defines the USB keyboard, mice and drive for the host. "no": the script
 # usb-gadget, as the Go server NanoKVM-Server needs it. "yes": the server
 # itself, as the Rust server does; the script and the USB network are then off.

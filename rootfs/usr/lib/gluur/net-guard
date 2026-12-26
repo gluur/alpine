@@ -1,0 +1,63 @@
+#!/bin/sh
+# The Rust server manages the network. If it is not there for a minute, because
+# it does not start or gave up the network, this brings up Ethernet with "eth",
+# so that the device can be reached over SSH.
+#
+# net-guard run       watch, until it is stopped
+# net-guard release   before the server starts: let go of the network
+#
+# An address of the server stays when the server is gone. A fixed one is the
+# only one that works in its network, and this cannot read the settings.
+. /usr/lib/gluur/common.sh
+LIB=/usr/lib/gluur
+RUN=/run/gluur
+OURS=$RUN/eth-ours     # the address comes from here
+ACTIVE=$RUN/eth-active # "eth" is at work
+NAMES=/run/gluur-net   # what /etc/resolv.conf points to, normally the server's
+WAIT=60
+STEP=5
+
+# The process that does the network. The first word is the path of the program.
+server_there() { pgrep -f '^[^ ]+ role net( |$)' > /dev/null; }
+has_address() { ip -4 addr show dev eth0 2> /dev/null | grep -q 'inet '; }
+
+release() {
+	[ -e $ACTIVE ] || return 0
+	"$LIB/eth" stop
+	# The server's own user has to make this file.
+	rm -f $NAMES/resolv.conf $ACTIVE
+}
+
+case "${1:-}" in
+run)
+	mkdir -p $RUN
+	gone=0 told=no
+	while :; do
+		if server_there; then
+			gone=0 told=no
+			rm -f $OURS
+		elif [ ! -e $ACTIVE ]; then
+			gone=$((gone + STEP))
+			if [ $gone -le $WAIT ]; then
+				:
+			elif [ -e $OURS ] || ! has_address; then
+				echo "network: the server does not manage it, so Ethernet starts without the server's settings"
+				mkdir -p $NAMES
+				: > $OURS
+				: > $ACTIVE
+				"$LIB/eth" start
+				gone=0
+			elif [ $told = no ]; then
+				echo "network: the server is gone; its last address stays"
+				told=yes
+			fi
+		fi
+		sleep $STEP
+	done
+	;;
+release) release ;;
+*)
+	echo "usage: $0 run|release" >&2
+	exit 2
+	;;
+esac

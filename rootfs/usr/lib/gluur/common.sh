@@ -68,6 +68,16 @@ usb_by_server() {
 	) 2> /dev/null
 }
 
+# Is it the Rust server that runs? It manages the network itself.
+rust_server() {
+	(
+		gluur_server=go
+		# shellcheck disable=SC1091
+		. /etc/conf.d/gluur
+		[ "$gluur_server" = rust ]
+	) 2> /dev/null
+}
+
 # In sectors of 512 bytes: "start" or "size" of a disk or partition.
 sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 

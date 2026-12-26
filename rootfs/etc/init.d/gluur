@@ -1,6 +1,5 @@
 #!/sbin/openrc-run
-description="Gluur server and kvm_system"
-description_restart="Restart both"
+description="The server, and kvm_system if it is the Go server"
 
 : "${server:=/kvmapp/server/NanoKVM-Server}"
 : "${helper:=/kvmapp/kvm_system/kvm_system}"
@@ -8,6 +7,9 @@ server_pid=/run/gluur-server.pid
 helper_pid=/run/gluur-kvm_system.pid
 # The server gets 20 seconds to let go of the video hardware.
 retry=INT/20/TERM/5/KILL/2
+# The Rust server: a script that starts it again when it ends
+rust_run=/usr/lib/gluur/server-run
+rust_pid=/run/gluur-server-run.pid
 
 depend() {
 	need gluur-fs gluur-kmod gluur-board
@@ -21,6 +23,14 @@ start_pre() {
 }
 
 start() {
+	if [ "${gluur_server:-go}" = rust ]; then
+		ebegin "Starting the server"
+		start-stop-daemon --start --background --make-pidfile --pidfile $rust_pid \
+			--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
+			--exec $rust_run
+		eend $?
+		return
+	fi
 	if [ -x "$helper" ]; then
 		ebegin "Starting kvm_system"
 		start-stop-daemon --start --background --make-pidfile --pidfile $helper_pid \
@@ -37,6 +47,13 @@ start() {
 }
 
 stop() {
+	if [ -e $rust_pid ]; then
+		ebegin "Stopping the server"
+		# It waits up to 25 seconds for the server itself.
+		start-stop-daemon --stop --pidfile $rust_pid --retry TERM/40/KILL/2 --progress
+		eend $?
+		return
+	fi
 	# The server first: it owns the video hardware.
 	ebegin "Stopping the server"
 	start-stop-daemon --stop --pidfile $server_pid --exec "$server" --retry $retry --progress
