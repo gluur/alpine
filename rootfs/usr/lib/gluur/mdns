@@ -1,0 +1,99 @@
+#!/bin/sh
+# The name of the device on the local network: gluur.local, so that the owner
+# finds it without a display. If another device has that name already, avahi
+# takes gluur-2.local, and so on. The first name that the device gets is stored,
+# so that two devices do not change places when they start again. A hostname that
+# the owner chose is used instead.
+#
+# avahi has no option for the name, so it gets a copy of its settings.
+. /usr/lib/gluur/common.sh
+avahi=/usr/sbin/avahi-daemon
+SETTINGS=/etc/avahi/avahi-daemon.conf
+CONF=/run/gluur-avahi.conf
+NOW=/run/gluur-mdns-name
+STORED=/var/lib/gluur/mdns-name
+STEP=30 # seconds between two looks at the name
+gluur_server=go
+gluur_listen=
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+
+ours() { echo "$1" | grep -qxE 'gluur(-[0-9]{1,3})?'; }
+
+owners_name() {
+	for f in /run/gluur-hostname /boot/hostname /boot/hostname.prefix; do
+		[ -z "$(first_line $f)" ] || return 0
+	done
+	return 1
+}
+
+wanted() {
+	if owners_name; then
+		hostname
+		return
+	fi
+	name=$(first_line $STORED)
+	if ours "$name"; then echo "$name"; else echo gluur; fi
+}
+
+settings() { # name
+	# Who asks for the IPv6 address of a server without IPv6 waits in vain.
+	four=no
+	case "$gluur_server $gluur_listen" in "rust ["*) ;; rust*) four=yes ;; esac
+	awk -v name="$1" -v four=$four '
+		/^\[/ { part = $0 }
+		/^#?(host-name|use-ipv6|publish-aaaa-on-ipv4)=/ && (four == "yes" || /host-name/) { next }
+		{ print }
+		$0 == "[server]" { print "host-name=" name; if (four == "yes") print "use-ipv6=no" }
+		$0 == "[publish]" && four == "yes" { print "publish-aaaa-on-ipv4=no" }' $SETTINGS > $CONF
+}
+
+# What avahi says goes to the system log; the name also to $NOW.
+listen() {
+	while read -r line; do
+		logger -t avahi-daemon "$line"
+		case "$line" in *"Host name is "*.local*)
+			name=${line#*Host name is }
+			put "${name%%.local*}" $NOW
+			;;
+		esac
+	done
+}
+
+# Only the first name, when it was the same for a while with an address. Later
+# changes are not stored: some routers repeat what a device says, and it would
+# get a higher number again and again.
+remember() {
+	last=
+	while [ ! -s $STORED ] && [ -e $CONF ]; do
+		sleep $STEP
+		name=$(first_line $NOW)
+		if ours "$name" && [ "$name" = "$last" ]; then
+			put "$name" $STORED.new && sync && mv $STORED.new $STORED && sync
+			return
+		fi
+		last=
+		! ip -4 addr show scope global | grep -q inet || last=$name
+	done
+}
+
+case "${1:-}" in
+start)
+	! $avahi -c 2> /dev/null || exit 0
+	rm -f $NOW
+	settings "$(wanted)"
+	($avahi -f $CONF 2>&1 | listen) < /dev/null > /dev/null 2>&1 &
+	owners_name || remember < /dev/null > /dev/null 2>&1 &
+	;;
+stop)
+	rm -f $CONF
+	! $avahi -c 2> /dev/null || $avahi -k
+	;;
+reload)
+	! $avahi -c 2> /dev/null || $avahi -r
+	;;
+*)
+	echo "usage: $0 start|stop|reload" >&2
+	exit 2
+	;;
+esac

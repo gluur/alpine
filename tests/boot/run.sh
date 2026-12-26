@@ -34,7 +34,7 @@ done
 sed -i '/^command_user\|^start_stop_daemon_args\|^capabilities/d' "$r/etc/init.d/syslog" "$r/etc/init.d/klogd"
 sed -i 's/^avahi:x:86:86:/avahi:x:0:0:/; s/^avahi:x:86:/avahi:x:0:/' "$r/etc/passwd" "$r/etc/group"
 sed -i 's/^mountpoint -q \/boot/true/' "$r/usr/lib/gluur/bootlog"
-sed -i 's/avahi -D/avahi -D --no-drop-root --no-chroot/' "$r/etc/init.d/S50avahi-daemon"
+sed -i 's/avahi -f/avahi --no-drop-root --no-chroot -f/' "$r/usr/lib/gluur/mdns"
 
 # A module that does not load, an unknown chip number, a board that is not
 # recognised: network, SSH and the server still have to start.
@@ -49,7 +49,7 @@ cat > "$r/init.sh" <<-'EOF'
 	echo "== crashed"; rc-status --crashed
 	echo "== log"; logread | grep "hello from"
 	logread | grep avahi
-	/usr/sbin/avahi-daemon -c && echo "avahi runs"
+	/usr/sbin/avahi-daemon -c && echo "avahi runs as $(cat /run/gluur-mdns-name)"
 	echo "== ps"; ps -o pid,args
 	echo "== resolv"; echo "nameserver 192.0.2.1" > /etc/resolv.conf; ls -l /etc/resolv.conf; cat /tmp/resolv.conf
 	echo "restart" >> /order
@@ -103,7 +103,7 @@ rest=$(sed "s/$twice/$once/g" "$work/second")
 sed '1,/^shutdown$/d' "$work/order" | grep -E '^(stop NanoKVM|data)' | cut -d ' ' -f 1,2 | tr '\n' ',' | grep -q '^stop NanoKVM-Server,data stop,$' || fail "/data goes before the server"
 sed '1,/^shutdown$/d' "$work/order" | grep -q '^stop NanoKVM-Server signal=2' || fail "server not stopped by SIGINT at shutdown"
 grep -q 'hello from NanoKVM-Server' "$work/log" || fail "the server's output is not in the log"
-grep -q '^avahi runs$' "$work/log" || fail "no avahi"
+grep -q '^avahi runs as gluur$' "$work/log" || fail "no avahi"
 ! sed -n '/^== status/,/^== crashed/p' "$work/log" | sed -n '/boot$/,$p' | grep stopped || fail "services did not start"
 grep -q '^restart status 0' "$work/log" || fail "restart fails"
 grep -q 'resolv.conf -> ../tmp/resolv.conf' "$work/log" && grep -qx 'nameserver 192.0.2.1' "$work/log" || fail "resolv.conf"

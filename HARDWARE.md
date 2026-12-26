@@ -59,7 +59,27 @@ Our server sets all ten itself since commit 7dd9e38, **so an older server gets
 no picture on this system.** `S00pmu` and `S04fb` of the image are for other
 boards with the same chip.
 
+## Why this is safe for the attached computer
+
+Power and reset are never pressed at the start:
+
+- `board` writes only `out` to the direction of 503 and 505, never a 1 to their
+  value. `out` means low, and low lets go of the button. The driver of the 5.10
+  kernel (`gpio-dwapb`) writes the low level first and only then makes the line an
+  output.
+- The pin selects 0x0300105C and 0x03001054 are 3 already: the source of U-Boot
+  writes that.
+- The stock system makes the same writes in the same order at every start, on
+  the Cube and on the PCIe card, and `tests/services` compares the two. Our device tree is the
+  stock one, and names none of these three pins.
+- 451 gets the level that the stock system gives it, and that was seen on a
+  running PCIe card.
+
+Not measured: the levels at the connector, with our image or with the stock one.
+
 ## Without the sensitive pins
+
+For tests only. The images do not have this file.
 
 With `no-hw-pins` on the first partition, or if that partition cannot be
 mounted, `board` leaves out GPIO 503, 505 and 451 and the pin selects 0x0300105C

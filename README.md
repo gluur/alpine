@@ -35,12 +35,13 @@ and can be filled later:
 `packages.lock` pins each package. Alpine removes old builds, so when a version
 is gone, run with `UPDATE_LOCK=1` and commit the new file.
 
-## First login
+## Login
 
-The archive holds no password, key or Wi-Fi network. Root is locked. Put your
-public key in `authorized_keys` on the first partition (`/boot`) before the
-first start, or on the configuration partition; see below. SSH makes its host
-keys at the first start.
+The archive holds no password, key or Wi-Fi network. Root is locked. Normal use
+needs no file on the card: the owner opens the web page. SSH is optional. It
+needs a public key in `authorized_keys` on the first partition (`/boot`) or on
+the configuration partition; see below. SSH makes its host keys at the first
+start.
 
 SSH accepts keys only. The file `ssh` in `/var/lib/gluur/state/system` says `on`
 or `off`; the configuration partition and the Go server's web page write it.
@@ -77,6 +78,20 @@ settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
 A hardware script that fails gives a warning only: network and SSH start
 whatever happens to the modules, the USB gadget or the board detection.
 
+## Finding the device
+
+Two ways, without the display or SSH:
+
+- **`gluur.local`**, through mDNS (`mdns`, avahi). If another device on the network has
+  that name, avahi takes `gluur-2.local`, then `gluur-3.local`. The device stores its
+  first name in `/var/lib/gluur/mdns-name`, so that two devices do not change places.
+  Delete that file to begin again.
+- **`gluur-1a2b`** in the router's list of devices. The four digits come from the chip's number.
+
+A `hostname` that the owner chose takes the place of both. mDNS does not go
+through routers, and some guest networks and older phones do not have it. The IPv6
+address is announced only if the server listens on IPv6.
+
 ## Start log
 
 Each start writes `log/start-NNNN.txt` on the first partition; the last five
@@ -88,16 +103,18 @@ before the root file system is mounted leaves nothing.
 
 ## Flag files on the first partition
 
+None is needed for normal use.
+
 | File | Effect |
 |---|---|
 | `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
-| `no-wifi` | no Wi-Fi driver is loaded |
+| `no-wifi` | no Wi-Fi driver is loaded. Wi-Fi is not supported yet, so our images have it |
 | `usb.disk0` | the host sees an empty USB drive, for images of the Go server; a file name in it puts that image in |
 | `usb.rndis0`, `usb.ncm` | USB network |
 
 ## Configuration partition
 
-Partition 3 (FAT16, 16 MB, `GLUUR`) is where the owner puts `gluur.toml`,
+Partition 3 (FAT16, 16 MB, `GLUUR`) is optional. There the owner can put `gluur.toml`,
 `authorized_keys`, `tls.crt` and `tls.key`. `gluur-config` looks there at each
 start, before network, SSH and server:
 
@@ -169,8 +186,8 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
   comes from `/etc/kvm/hw`. When the server ends, it starts again after 5
   seconds, and later each time, up to 5 minutes.
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
-  with IPv6 there is often no NAT, so the login page can then be reached from the
-  internet unless the router blocks that.
+  with IPv6 there is often no NAT, so the page can then be reached from the internet
+  unless the router blocks that, also before there is an administrator.
 - `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
   somebody puts in a USB number that they may use.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
@@ -178,11 +195,9 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
   start. An address that the server left behind stays, but nobody renews it.
 - `gluur-wifi` only loads the drivers.
-- As long as there is no user, `setup-code` keeps the code for the first login at the
-  end of `result.txt` on the configuration partition, which it mounts only to look
-  or to write. The server keeps the code over restarts until there is a user, so it can
-  be read with the card in a computer and used after the next start. Then the code
-  goes from `result.txt`, but only while the server runs. It is also in `logread`.
+- **The first person who opens the page becomes the administrator**, unless
+  `gluur.toml` on the configuration partition has `[admin]`. The owner has to do that
+  at once, on a trusted network.
 - `kvm_system` does not run: no display, and the button does nothing.
 
 ## Who defines the USB device

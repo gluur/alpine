@@ -6,8 +6,9 @@
 gluur_server=go
 # Where the Rust server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
 # [::]:443 is IPv6 and IPv4. With IPv6 there is often no NAT, so if your router
-# does not block connections from outside, the login page can then be reached
-# from the internet.
+# does not block connections from outside, the page can then be reached from the
+# internet. The first one who opens it becomes the administrator, unless there
+# is one already.
 gluur_listen=0.0.0.0:443
 # Its installed updates
 gluur_versions=/var/lib/gluur/versions

@@ -162,6 +162,8 @@ for case in "|alpha|" "|alpha|ue" "|beta|ue" "|beta|c" "|pcie|ux" "|pcie|" "1-0x
 		done
 		same "board: $case $action"
 		[ $action != start ] || grep -q '^/sys/class/gpio/gpio[0-9]*/' "$work/b" || fail "no pin writes in the trace: $case"
+		# "out" is low, which lets go of the buttons of the host.
+		! grep -E '/gpio(503|505|507)/' "$work/b" | grep -vE '/direction "(in|out)' || fail "a button is pressed: $case"
 		count=$((count + 1))
 	done
 	! grep -E '0x0300(11[6-9])|gpio(45[02-9])/' "$work/b" || fail "unexpected register"
@@ -169,7 +171,7 @@ done
 board_root "" beta ue
 trace $I/S15kvmhwd start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sort | tr '\n' ' '
 echo
-echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases"
+echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases, and never presses power or reset"
 
 for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 	hw=${case%|*}
@@ -401,7 +403,7 @@ trace /usr/lib/gluur/identity > "$work/b"
 hash=$(printf 'UID: 01234567_89abcdef\n' | sha512sum | cut -c 1-4)
 mac=48:da:35:6f:${hash%??}:${hash#??}
 grep -q "\"address\", \"$mac\"" "$work/b" || fail "mac: $(cat "$work/b")"
-[ "$(cat "$r/etc/hostname")" = "kvm-$hash" ] && grep -q "127.0.1.1.*kvm-$hash" "$r/etc/hosts" || fail hostname
+[ "$(cat "$r/etc/hostname")" = "gluur-$hash" ] && grep -q "127.0.1.1.*gluur-$hash" "$r/etc/hosts" || fail hostname
 [ "$(cat "$r/device_key")" = 0123456789abcdef ] || fail "device_key"
 printf 'my-kvm\r\n' > "$r/boot/hostname"
 printf '02:00:00:00:00:01\r\n' > "$r/boot/eth.mac"
@@ -409,6 +411,66 @@ trace /usr/lib/gluur/identity > "$work/b"
 grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/etc/hostname")" = my-kvm ] &&
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
 echo "ok: hostname, MAC address and device_key"
+
+# --- the name for mDNS, with a stand-in for avahi that finds "gluur" taken
+new_root hostname
+sed -i 's/^STEP=30 /STEP=1 /' "$r/usr/lib/gluur/mdns"
+cat > "$r/usr/sbin/avahi-daemon" <<-'EOF'
+	#!/bin/sh
+	case "$1" in
+	-c) [ -e /avahi ] ;;
+	-k) rm /avahi ;;
+	-f)
+		: > /avahi
+		name=$(sed -n 's/^host-name=//p' "$2")
+		echo "asked for $name" >> /names
+		echo "Server startup complete. Host name is $name.local. Local service cookie is 1." >&2
+		if [ "$name" = gluur ] && [ -e /taken ]; then
+			sleep 0.5
+			echo "Host name conflict, retrying with gluur-2" >&2
+			echo "Server startup complete. Host name is gluur-2.local. Local service cookie is 1." >&2
+		fi
+		while [ -e /avahi ]; do sleep 0.2; done
+		;;
+	esac
+EOF
+chmod 755 "$r/usr/sbin/avahi-daemon"
+printf '#!/bin/sh\necho "$*" >> /said\n' > "$r/stubs/logger"
+printf '#!/bin/sh\n[ ! -e /address ] || echo "    inet 192.0.2.7/24"\n' > "$r/stubs/ip"
+printf '#!/bin/sh\necho own-name\n' > "$r/stubs/hostname"
+chmod 755 "$r/stubs/logger" "$r/stubs/ip" "$r/stubs/hostname"
+mkdir -p "$r/var/lib/gluur"
+stored=$r/var/lib/gluur/mdns-name
+mdns() { # seconds
+	rm -f "$r/names" "$r/said"
+	in_root_proc sh -c "/etc/init.d/S50avahi-daemon start; sleep $1; cp /run/gluur-avahi.conf /conf; /etc/init.d/S50avahi-daemon stop; sleep 0.5" > "$work/log" 2>&1
+	asked=$(cat "$r/names")
+}
+: > "$r/taken"
+mdns 4
+[ "$asked" = "asked for gluur" ] && [ ! -e "$stored" ] || fail "mdns: without an address: $asked $(cat "$stored")"
+: > "$r/address"
+mdns 5
+[ "$(cat "$stored")" = gluur-2 ] && grep -q 'Host name conflict' "$r/said" || fail "mdns: name taken: $(cat "$stored" "$r/said" "$work/log")"
+rm "$r/taken"
+mdns 3
+[ "$asked" = "asked for gluur-2" ] && [ "$(cat "$stored")" = gluur-2 ] || fail "mdns: stored name: $asked"
+echo 'x y;z' > "$stored"
+mdns 1
+[ "$asked" = "asked for gluur" ] || fail "mdns: damaged name: $asked"
+rm "$stored"
+echo my-kvm > "$r/boot/hostname"
+mdns 4
+[ "$asked" = "asked for own-name" ] && [ ! -e "$stored" ] || fail "mdns: name of the owner: $asked"
+rm "$r/boot/hostname"
+grep -qx 'enable-dbus=no' "$r/conf" && ! grep -q '^use-ipv6=no' "$r/conf" || fail "mdns: settings for the Go server"
+sed -i 's/^gluur_server=.*/gluur_server=rust/' "$r/etc/conf.d/gluur"
+mdns 1
+[ "$(grep -cxE 'use-ipv6=no|publish-aaaa-on-ipv4=no' "$r/conf")" = 2 ] && [ "$(grep -c '^use-ipv6=' "$r/conf")" = 1 ] || fail "mdns: IPv4 only"
+sed -i 's/^gluur_listen=.*/gluur_listen=[::]:443/' "$r/etc/conf.d/gluur"
+mdns 1
+grep -qx 'use-ipv6=yes' "$r/conf" || fail "mdns: IPv6"
+echo "ok: mdns: gluur, or the next free name, which stays; the name of the owner; IPv6 only if the server has it"
 
 # --- /boot/no-wifi: no driver is loaded
 new_root
@@ -586,6 +648,13 @@ res "cannot import settings"
 [ "$(cat "$r/card/gluur.toml")" = secret-word ] || fail "config: files changed without the program"
 
 conf_root
+for i in 1 2; do
+	echo x > "$r/card/gluur.toml"
+	conf "what comes next, $i"
+	[ "$(grep -c '^Open https' "$r/card/result.txt")" = 1 ] || fail "config: what comes next, $i: $(cat "$r/card/result.txt")"
+done
+
+conf_root
 echo x > "$r/card/tls.key.old"
 conf "left by a power cut"
 [ -e "$r/writable" ] || fail "config: the rest of a power cut cannot be removed"
@@ -699,67 +768,6 @@ done
 [ "$steps" -gt 8 ] && [ "$steps" -lt 150 ] || fail "config: $steps places for a cut"
 rm -rf "$work/clean"
 echo "ok: config: always runs the program, applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
-
-# --- the setup code in result.txt
-conf_root
-chmod 755 "$r/usr/lib/gluur/setup-code"
-sed -i 's/^STEP=2$/STEP=1/; s/^FIRST=60 /FIRST=3 /; s/^GONE=20 /GONE=3 /' "$r/usr/lib/gluur/setup-code"
-printf 'In use now:\r\n- caf\303\251\r\n' > "$r/before"
-cp "$r/before" "$r/card/result.txt"
-# In the list of processes this looks like the web role of the server.
-echo 'while :; do sleep 1; done' > "$r/role"
-cat > "$r/code.sh" <<-'EOF'
-	cd /
-	C=/run/gluur-setup-code R=/card/result.txt
-	look() { echo "$1: $(grep -c '^---' $R) $(sed -n '/^---/{n;p;}' $R | tr -d '\r' | sed 's/ *$//') $(wc -c < $R) $(cat /writable 2> /dev/null | wc -l)"; }
-	sh role web --x & web=$!
-	/usr/lib/gluur/setup-code run & p=$!
-	sleep 1; look "waits"
-	echo ABCD-2345-EFGH > $C; sleep 3; look "code"
-	head -c "$(wc -c < /before)" $R | cmp - /before && echo "the text before stays"
-	sleep 3; look "written once"
-	rm $C; sleep 1; echo WXYZ-6789-JKMN > $C; sleep 3; look "new code"
-	echo '$(x) y' > $C; sleep 6; look "no code"
-	kill $p; wait $p
-	cp /before $R; echo ABCD-2345-EFGH > $C
-	/usr/lib/gluur/setup-code run & p=$!
-	sleep 3; look "after an import"
-	kill $web; rm $C; sleep 6; look "the server is gone"
-	kill $p; wait $p
-	/usr/lib/gluur/setup-code run & p=$!
-	sleep 6; look "the server does not start"
-	kill $p; wait $p
-	echo ABCD-2345-EFGH > $C
-	sh role web --x & web=$!
-	printf '\0\0\0x\001y' >> $R
-	/usr/lib/gluur/setup-code run & p=$!
-	sleep 3; look "damaged end"
-	kill $p; wait $p
-	rm $R $C
-	/usr/lib/gluur/setup-code run & p=$!
-	sleep 6; ls /card /run | grep -c 'result'
-	echo ABCD-2345-EFGH > $C; sleep 3; look "no text before"
-	kill $p $web; wait $p
-EOF
-in_root_proc sh /code.sh > "$work/b" 2>&1 || :
-size=$(sed -n 's/^code: .* \([0-9]*\) 1$/\1/p' "$work/b")
-cat > "$work/a" <<-EOF
-	waits: 0  $(wc -c < "$r/before") 0
-	code: 1 ABCD-2345-EFGH $size 1
-	the text before stays
-	written once: 1 ABCD-2345-EFGH $size 1
-	new code: 1 WXYZ-6789-JKMN $size 2
-	no code: 1 There is no code now. $size 3
-	after an import: 1 ABCD-2345-EFGH $size 4
-	the server is gone: 1 ABCD-2345-EFGH $size 4
-	the server does not start: 1 ABCD-2345-EFGH $size 4
-	damaged end: 1 ABCD-2345-EFGH $size 5
-	0
-	no text before: 1 ABCD-2345-EFGH $((size - $(wc -c < "$r/before"))) 6
-EOF
-same "setup code"
-[ ! -e "$r/dev/mmcblk0p3" ] && [ ! -e "$r/strange" ] || fail "setup code: the partition stays there"
-echo "ok: setup-code: at the end of result.txt, follows the server, writes only changes, keeps the text before and a code that is still valid"
 
 # --- SSH, with the real sshd
 new_root

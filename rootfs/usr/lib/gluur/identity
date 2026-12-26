@@ -10,8 +10,8 @@ set_hostname() {
 	new=$(first_line "/run/gluur-hostname")
 	[ -n "$new" ] || new=$(first_line "/boot/hostname")
 	old=$(first_line "/etc/hostname")
-	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-kvm}-$hash
-	new=${new:-${old:-kvm}}
+	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-gluur}-$hash
+	new=${new:-${old:-gluur}}
 	hostname "$new"
 	if [ "$old" != "$new" ]; then
 		put "$new" "/etc/hostname"

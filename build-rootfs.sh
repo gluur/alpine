@@ -114,6 +114,8 @@ chmod 755 "$root"/etc/init.d/gluur* "$root"/etc/init.d/S[0-9]* "$root"/kvmapp/sy
 # There is no D-Bus daemon.
 sed -i 's/^#*enable-dbus=.*/enable-dbus=no/' "$root/etc/avahi/avahi-daemon.conf"
 grep -q '^enable-dbus=no' "$root/etc/avahi/avahi-daemon.conf" || die "avahi: enable-dbus not set"
+# It would announce SSH, which is normally off.
+rm "$root"/etc/avahi/services/*ssh.service
 printf '%s\n' "$MIRROR/v${VERSION%.*}/main" "$MIRROR/v${VERSION%.*}/community" > "$root/etc/apk/repositories"
 # bootlog reads what the services say. In RAM: only this start counts.
 sed -i -e 's/^#*rc_logger=.*/rc_logger="YES"/' -e 's,^#*rc_log_path=.*,rc_log_path="/run/rc.log",' "$root/etc/rc.conf"

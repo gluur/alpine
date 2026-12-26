@@ -96,28 +96,6 @@ show_node() {
 }
 hide_node() { rm -f "/dev/$1"; }
 
-# The configuration partition. First only to look, without writing to it.
-CARD_PART=mmcblk0p3
-CARD=/run/gluur-config
-open_card() {
-	mkdir -p "$CARD"
-	show_node $CARD_PART
-	mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "/dev/$CARD_PART" "$CARD" 2> /dev/null && return 0
-	hide_node $CARD_PART
-	return 1
-}
-# As with /data, the Go server cannot give it to the attached computer.
-close_card() {
-	sync
-	umount "$CARD" || umount -l "$CARD"
-	hide_node $CARD_PART
-}
-
-# result.txt without what "setup-code" puts at its end.
-# shellcheck disable=SC2034 # used there
-RESULT_MARK="--- Setup code for the first login ---"
-result_text() { awk '/^---/ { exit } { print }' "$1" 2> /dev/null; }
-
 # How many public keys there are in a file. Fails if there is none, or a line
 # that is not one.
 count_keys() {

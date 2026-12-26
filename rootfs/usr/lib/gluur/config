@@ -13,6 +13,9 @@
 # setting may be printed, because the start log keeps what services say.
 . /usr/lib/gluur/common.sh
 umask 077
+PART=mmcblk0p3
+DEV=/dev/$PART
+CARD=/run/gluur-config
 LIMIT=60 # seconds for the program
 gluur_program=/usr/bin/gluur
 gluur_state=/var/lib/gluur/state
@@ -24,7 +27,7 @@ say() { echo "settings: $*"; }
 
 # Only when it says something else than before: this can be at each start.
 result() {
-	[ "$(result_text "$CARD/result.txt")" = "$1" ] || printf '%s\n' "$1" 2> /dev/null > "$CARD/result.txt"
+	[ "$(cat "$CARD/result.txt" 2> /dev/null)" = "$1" ] || printf '%s\n' "$1" 2> /dev/null > "$CARD/result.txt"
 }
 
 # Files of the owner, or what a power cut left of them. FAT takes any case.
@@ -33,6 +36,14 @@ files() {
 		[ ! -e "$CARD/$f" ] && [ ! -e "$CARD/$f.old" ] || return 0
 	done
 	return 1
+}
+
+# The program wrote what it did. This is true in any case.
+next_step() {
+	! grep -q '^Open https' "$CARD/result.txt" 2> /dev/null || return 0
+	printf '\r\n%s\r\n' "Open https://gluur.local/ in a browser. With a hostname of your own that is https://HOSTNAME.local/." \
+		"If nobody has set up this device yet, the page asks for a name and a password. Whoever does that first becomes the administrator, so do it soon." \
+		2> /dev/null >> "$CARD/result.txt"
 }
 
 import() {
@@ -56,6 +67,7 @@ import() {
 	timeout -k 5 $LIMIT "$gluur_program" import-config --from "$CARD" --state "$gluur_state" --system-out "$OUT" \
 		< /dev/null > /run/gluur-import.log 2>&1
 	status=$?
+	[ $found = no ] || next_step
 	if [ $status != 0 ]; then
 		say "NOT imported (status $status), see result.txt on the partition"
 		return 1
@@ -64,24 +76,30 @@ import() {
 }
 
 look() {
-	if [ ! -e "/sys/class/block/$CARD_PART" ]; then
+	if [ ! -e "/sys/class/block/$PART" ]; then
 		say "this card has no configuration partition"
 		return 0
 	fi
-	! is_root_device "$CARD_PART" || return 0
+	! is_root_device $PART || return 0
 	# It keeps the users in memory, and would write the old ones back.
 	if pidof "${gluur_program##*/}" > /dev/null; then
 		say "NOT imported: the server is running"
 		return 1
 	fi
-	if open_card; then
+	mkdir -p "$CARD"
+	show_node $PART
+	# To look, without writing to the card.
+	if mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "$DEV" "$CARD" 2> /dev/null; then
 		import
 		status=$?
-		close_card
+		sync
+		umount "$CARD" || umount -l "$CARD"
 	else
 		say "the configuration partition is damaged or has another file system"
 		status=1
 	fi
+	# As with /data: the Go server cannot give it to the attached computer.
+	hide_node $PART
 	return $status
 }
 
