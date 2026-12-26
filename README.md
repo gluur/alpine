@@ -150,6 +150,8 @@ system. If the line says `NOT USED`:
     e2fsck -f /dev/mmcblk0p4         # repair it and look at what it says, or
     /usr/lib/gluur/data erase        # make it anew: EVERYTHING ON IT IS LOST
 
+With the Rust server, first `rc-service gluur stop`, and `start` afterwards.
+
 The host never sees the partition as a disk. The Go server could do that, by the
 name of its device, so the name goes away while `/data` is mounted; its web
 page then shows an error. `/usr/lib/gluur/data stop` unmounts and brings it back.

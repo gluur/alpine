@@ -42,6 +42,7 @@ done
 sed -i 's/^gluur_usb_id=.*/gluur_usb_id=1234:abcd/; s/^gluur_board=.*/gluur_board=sim/; s/^gluur_options=.*/gluur_options="--fps 5"/' /etc/conf.d/gluur
 run; sleep 1
 is "own options" "$(sed 's/.*--versions //' /runs) $(cut -d ' ' -f 3 /runs)" "/var/lib/gluur/versions --usb-id 1234:abcd --images /data/images --fps 5 sim"
+/usr/lib/gluur/data stop > /dev/null; is "/data stays while the server uses it" $? 1
 kill -9 "$(pgrep -f '^[^ ]+ run --')"
 again 3 2 2
 end "killed"
@@ -79,7 +80,7 @@ unshare -Urnmpf --kill-child sh -c '
 	mount -t proc proc "$1/proc" && ip link add eth0 type veth peer name peer0 && ip link set eth0 up || exit 1
 	exec chroot "$1" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh /test.sh' _ "$r" < /dev/null > "$work/log" 2>&1 || :
 [ -z "${VERBOSE:-}" ] || cat "$work/log"
-if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 27 ]; then
+if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 28 ]; then
 	cat "$work/log"
 	echo "FAIL: server-run and net-guard" >&2
 	exit 1

@@ -142,6 +142,11 @@ start() {
 }
 
 stop() {
+	# Unmounting would not help: it stays mounted for the server.
+	if rust_server && pgrep -f '^[^ ]+ (run|serve|role [a-z]+) --' > /dev/null; then
+		say "the server uses it. First: rc-service gluur stop"
+		return 1
+	fi
 	! mountpoint -q /data || umount /data || return 1
 	! there || show_node $PART
 }
