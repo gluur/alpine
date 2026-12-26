@@ -1,7 +1,8 @@
 #!/bin/sh
 # Shows the code for the first login on the configuration partition: as long as
-# the Rust server has $CODE, it is at the end of result.txt. The server makes a
-# new one at each start. Runs beside the server, which never waits for this.
+# the Rust server has $CODE, it is at the end of result.txt. It stays valid until
+# there is a user, so it can be read with the card in a computer. Runs beside the
+# server, which never waits for this.
 #
 # The power may go during a write. So the text is written over the old one,
 # without emptying the file first, and always has the same length. What was in
@@ -13,15 +14,17 @@ RESULT=$CARD/result.txt
 OLD=/run/gluur-result.old
 NEW=/run/gluur-result.new
 STEP=2
-FIRST=60 # seconds that the server has for its first code
-GONE=20  # and for the next one, before there is none
+# There is no code any more if the server runs and does not have one for so long.
+# If it does not run, that says nothing: the code on the card is still valid.
+FIRST=60 # seconds, after the start
+GONE=20  # later
 
 say() { echo "setup code: $*"; }
 
 block() { # code, or a sentence
 	printf '%s\r\n%-40s\r\n%s\r\n%s\r\n' "$RESULT_MARK" "$1" \
-		"It works until the device restarts or is switched off: each start makes another one." \
-		"To log in without it, put [admin] into gluur.toml, see gluur.toml.example."
+		"A code stays valid until the first user is made with it, also when the device is off in between." \
+		"To log in without a code, put [admin] into gluur.toml, see gluur.toml.example."
 }
 
 update() { # code, or nothing
@@ -68,7 +71,7 @@ while [ $ending = no ]; do
 		missing=0 patience=$GONE
 	else
 		code=''
-		missing=$((missing + STEP))
+		! pgrep -f '^[^ ]+ role web ' > /dev/null || missing=$((missing + STEP))
 	fi
 	if [ "$code" != "$shown" ] && { [ -n "$code" ] || [ $missing -ge $patience ]; }; then
 		put_code "$code"

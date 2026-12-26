@@ -180,9 +180,9 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
 - `gluur-wifi` only loads the drivers.
 - As long as there is no user, `setup-code` keeps the code for the first login at the
   end of `result.txt` on the configuration partition, which it mounts only to look
-  or to write. **Each start makes another code**, so a code that was read from the card
-  in a computer does not work after the next start. `[admin]` in `gluur.toml` does.
-  The code is also in `logread`.
+  or to write. The server keeps the code over restarts until there is a user, so it can
+  be read with the card in a computer and used after the next start. Then the code
+  goes from `result.txt`, but only while the server runs. It is also in `logread`.
 - `kvm_system` does not run: no display, and the button does nothing.
 
 ## Who defines the USB device
