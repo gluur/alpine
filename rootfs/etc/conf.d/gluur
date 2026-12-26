@@ -4,12 +4,15 @@
 # gluur, which then manages the network too. It needs usb_by_server=yes, and
 # /etc/resolv.conf as a link to /run/gluur-net/resolv.conf.
 gluur_server=go
-# Where the Rust server listens: HTTPS (TCP), and WebRTC (UDP)
+# Where the Rust server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
+# [::]:443 is IPv6 and IPv4. With IPv6 there is often no NAT, so if your router
+# does not block connections from outside, the login page can then be reached
+# from the internet.
 gluur_listen=0.0.0.0:443
 # Its installed updates
 gluur_versions=/var/lib/gluur/versions
 # The numbers of its USB device, such as 1234:abcd. Use only numbers that you
-# may use. Empty: the host sees no keyboard, mouse and drive.
+# may use. 1209:0001 is for private tests only and never for a release. Empty: the host sees no keyboard, mouse and drive.
 gluur_usb_id=
 # Empty: from the type that "board" found
 gluur_board=

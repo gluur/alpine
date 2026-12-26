@@ -1,0 +1,78 @@
+#!/bin/sh
+# Shows the code for the first login on the configuration partition: as long as
+# the Rust server has $CODE, it is at the end of result.txt. The server makes a
+# new one at each start. Runs beside the server, which never waits for this.
+#
+# The power may go during a write. So the text is written over the old one,
+# without emptying the file first, and always has the same length. What was in
+# result.txt before stays in front of it.
+. /usr/lib/gluur/common.sh
+umask 077
+CODE=/run/gluur-setup-code
+RESULT=$CARD/result.txt
+OLD=/run/gluur-result.old
+NEW=/run/gluur-result.new
+STEP=2
+FIRST=60 # seconds that the server has for its first code
+GONE=20  # and for the next one, before there is none
+
+say() { echo "setup code: $*"; }
+
+block() { # code, or a sentence
+	printf '%s\r\n%-40s\r\n%s\r\n%s\r\n' "$RESULT_MARK" "$1" \
+		"It works until the device restarts or is switched off: each start makes another one." \
+		"To log in without it, put [admin] into gluur.toml, see gluur.toml.example."
+}
+
+update() { # code, or nothing
+	LC_ALL=C tr -d '\000-\010\013\014\016-\037' 2> /dev/null < "$RESULT" > $OLD || : > $OLD
+	if [ -z "$1" ] && ! grep -q "^$RESULT_MARK" $OLD; then return; fi
+	{
+		result_text $OLD
+		block "${1:-There is no code now.}"
+	} > $NEW
+	! cmp -s $NEW "$RESULT" || return 0
+	mount -o remount,rw "$CARD" 2> /dev/null || return 1
+	if [ "$(wc -c < $NEW)" -ge "$(wc -c 2> /dev/null < "$RESULT" || echo 0)" ]; then
+		dd if=$NEW of="$RESULT" bs=64k conv=notrunc 2> /dev/null
+	else
+		cat 2> /dev/null $NEW > "$RESULT"
+	fi
+	sync
+	cmp -s $NEW "$RESULT"
+}
+
+put_code() {
+	[ -e "/sys/class/block/$CARD_PART" ] && ! is_root_device "$CARD_PART" || return 0
+	if open_card; then
+		update "$1" || say "cannot be written to result.txt"
+		close_card
+	else
+		say "the configuration partition cannot be used"
+	fi
+	rm -f $OLD $NEW
+}
+
+current() {
+	[ -f $CODE ] || return 1
+	code=$(head -c 40 $CODE 2> /dev/null)
+	case "$code" in '' | *[!A-Z0-9-]*) return 1 ;; esac
+}
+
+[ "${1:-}" = run ] || { echo "usage: $0 run" >&2; exit 2; }
+ending=no
+trap 'ending=yes' TERM INT
+shown=unknown missing=0 patience=$FIRST
+while [ $ending = no ]; do
+	if current; then
+		missing=0 patience=$GONE
+	else
+		code=''
+		missing=$((missing + STEP))
+	fi
+	if [ "$code" != "$shown" ] && { [ -n "$code" ] || [ $missing -ge $patience ]; }; then
+		put_code "$code"
+		shown=$code
+	fi
+	sleep $STEP
+done

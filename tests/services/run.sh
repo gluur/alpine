@@ -700,6 +700,55 @@ done
 rm -rf "$work/clean"
 echo "ok: config: always runs the program, applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
 
+# --- the setup code in result.txt
+conf_root
+chmod 755 "$r/usr/lib/gluur/setup-code"
+sed -i 's/^STEP=2$/STEP=1/; s/^FIRST=60 /FIRST=3 /; s/^GONE=20 /GONE=3 /' "$r/usr/lib/gluur/setup-code"
+printf 'In use now:\r\n- caf\303\251\r\n' > "$r/before"
+cp "$r/before" "$r/card/result.txt"
+cat > "$r/code.sh" <<-'EOF'
+	C=/run/gluur-setup-code R=/card/result.txt
+	look() { echo "$1: $(grep -c '^---' $R) $(sed -n '/^---/{n;p;}' $R | tr -d '\r' | sed 's/ *$//') $(wc -c < $R) $(cat /writable 2> /dev/null | wc -l)"; }
+	/usr/lib/gluur/setup-code run & p=$!
+	sleep 1; look "waits"
+	echo ABCD-2345 > $C; sleep 3; look "code"
+	head -c "$(wc -c < /before)" $R | cmp - /before && echo "the text before stays"
+	sleep 3; look "written once"
+	rm $C; sleep 1; echo WXYZ-6789 > $C; sleep 3; look "new code"
+	echo '$(x) y' > $C; sleep 6; look "no code"
+	kill $p; wait $p
+	cp /before $R; echo ABCD-2345 > $C
+	/usr/lib/gluur/setup-code run & p=$!
+	sleep 3; look "after an import"
+	kill $p; wait $p
+	printf '\0\0\0x\001y' >> $R
+	/usr/lib/gluur/setup-code run & p=$!
+	sleep 3; look "damaged end"
+	kill $p; wait $p
+	rm $R $C
+	/usr/lib/gluur/setup-code run & p=$!
+	sleep 6; ls /card /run | grep -c 'result'
+	echo ABCD-2345 > $C; sleep 3; look "no text before"
+	kill $p; wait $p
+EOF
+in_root_proc sh /code.sh > "$work/b" 2>&1 || :
+size=$(sed -n 's/^code: .* \([0-9]*\) 1$/\1/p' "$work/b")
+cat > "$work/a" <<-EOF
+	waits: 0  $(wc -c < "$r/before") 0
+	code: 1 ABCD-2345 $size 1
+	the text before stays
+	written once: 1 ABCD-2345 $size 1
+	new code: 1 WXYZ-6789 $size 2
+	no code: 1 There is no code now. $size 3
+	after an import: 1 ABCD-2345 $size 4
+	damaged end: 1 ABCD-2345 $size 5
+	0
+	no text before: 1 ABCD-2345 $((size - $(wc -c < "$r/before"))) 6
+EOF
+same "setup code"
+[ ! -e "$r/dev/mmcblk0p3" ] && [ ! -e "$r/strange" ] || fail "setup code: the partition stays there"
+echo "ok: setup-code: at the end of result.txt, follows the server, writes only changes, keeps the text before"
+
 # --- SSH, with the real sshd
 new_root
 mkdir -p "$r/etc/kvm" "$r/var/empty" "$r/var/lib/gluur"

@@ -159,16 +159,18 @@ page then shows an error. `/usr/lib/gluur/data stop` unmounts and brings it back
 ## The Rust server
 
 The archive is for either server. `gluur_server` in `/etc/conf.d/gluur` says which
-one runs: `go` (as it comes) or `rust`. For `rust` an image needs four more
+one runs: `go` (as it comes) or `rust`. For `rust` an image needs three more
 things, which the `image` repository does: the program as `/usr/bin/gluur`,
-`usb_by_server=yes`, `/etc/resolv.conf` as a link to
-`/run/gluur-net/resolv.conf`, and links to `ip`, `udhcpc` and `wpa_supplicant` in
-`/usr/bin`, because the server starts them without a `PATH`. Then:
+`usb_by_server=yes`, and `/etc/resolv.conf` as a link to
+`/run/gluur-net/resolv.conf`. Then:
 
 - `server-run` starts `gluur run` with HTTPS on port 443, `--network on`, the
   images in `/data/images` and the updates in `/var/lib/gluur/versions`. The board
   comes from `/etc/kvm/hw`. When the server ends, it starts again after 5
   seconds, and later each time, up to 5 minutes.
+- It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
+  with IPv6 there is often no NAT, so the login page can then be reached from the
+  internet unless the router blocks that.
 - `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
   somebody puts in a USB number that they may use.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
@@ -176,8 +178,11 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
   start. An address that the server left behind stays, but nobody renews it.
 - `gluur-wifi` only loads the drivers.
-- Without `[admin]` in `gluur.toml` the server makes a code for the first login. It is
-  in `logread` and nowhere else, so that needs SSH.
+- As long as there is no user, `setup-code` keeps the code for the first login at the
+  end of `result.txt` on the configuration partition, which it mounts only to look
+  or to write. **Each start makes another code**, so a code that was read from the card
+  in a computer does not work after the next start. `[admin]` in `gluur.toml` does.
+  The code is also in `logread`.
 - `kvm_system` does not run: no display, and the button does nothing.
 
 ## Who defines the USB device

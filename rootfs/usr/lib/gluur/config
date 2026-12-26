@@ -13,9 +13,6 @@
 # setting may be printed, because the start log keeps what services say.
 . /usr/lib/gluur/common.sh
 umask 077
-PART=mmcblk0p3
-DEV=/dev/$PART
-CARD=/run/gluur-config
 LIMIT=60 # seconds for the program
 gluur_program=/usr/bin/gluur
 gluur_state=/var/lib/gluur/state
@@ -27,7 +24,7 @@ say() { echo "settings: $*"; }
 
 # Only when it says something else than before: this can be at each start.
 result() {
-	[ "$(cat "$CARD/result.txt" 2> /dev/null)" = "$1" ] || printf '%s\n' "$1" 2> /dev/null > "$CARD/result.txt"
+	[ "$(result_text "$CARD/result.txt")" = "$1" ] || printf '%s\n' "$1" 2> /dev/null > "$CARD/result.txt"
 }
 
 # Files of the owner, or what a power cut left of them. FAT takes any case.
@@ -67,30 +64,24 @@ import() {
 }
 
 look() {
-	if [ ! -e "/sys/class/block/$PART" ]; then
+	if [ ! -e "/sys/class/block/$CARD_PART" ]; then
 		say "this card has no configuration partition"
 		return 0
 	fi
-	! is_root_device $PART || return 0
+	! is_root_device "$CARD_PART" || return 0
 	# It keeps the users in memory, and would write the old ones back.
 	if pidof "${gluur_program##*/}" > /dev/null; then
 		say "NOT imported: the server is running"
 		return 1
 	fi
-	mkdir -p "$CARD"
-	show_node $PART
-	# To look, without writing to the card.
-	if mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "$DEV" "$CARD" 2> /dev/null; then
+	if open_card; then
 		import
 		status=$?
-		sync
-		umount "$CARD" || umount -l "$CARD"
+		close_card
 	else
 		say "the configuration partition is damaged or has another file system"
 		status=1
 	fi
-	# As with /data: the Go server cannot give it to the attached computer.
-	hide_node $PART
 	return $status
 }
 

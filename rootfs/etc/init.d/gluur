@@ -10,6 +10,7 @@ retry=INT/20/TERM/5/KILL/2
 # The Rust server: a script that starts it again when it ends
 rust_run=/usr/lib/gluur/server-run
 rust_pid=/run/gluur-server-run.pid
+code_pid=/run/gluur-setup-code.pid
 
 depend() {
 	need gluur-fs gluur-kmod gluur-board
@@ -30,8 +31,11 @@ start() {
 		start-stop-daemon --start --background --make-pidfile --pidfile $rust_pid \
 			--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
 			--exec $rust_run
-		eend $?
-		return
+		eend $? || return 1
+		start-stop-daemon --start --background --make-pidfile --pidfile $code_pid \
+			--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
+			--exec /usr/lib/gluur/setup-code -- run || ewarn "The setup code is only in the log"
+		return 0
 	fi
 	if [ -x "$helper" ]; then
 		ebegin "Starting kvm_system"
@@ -50,6 +54,7 @@ start() {
 
 stop() {
 	if [ -e $rust_pid ]; then
+		start-stop-daemon --stop --quiet --pidfile $code_pid --retry TERM/15/KILL/2
 		ebegin "Stopping the server"
 		# It waits up to 25 seconds for the server itself.
 		start-stop-daemon --stop --pidfile $rust_pid --retry TERM/40/KILL/2 --progress
