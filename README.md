@@ -39,8 +39,14 @@ is gone, run with `UPDATE_LOCK=1` and commit the new file.
 
 The archive holds no password, key or Wi-Fi network. Root is locked. Put your
 public key in `authorized_keys` on the first partition (`/boot`) before the
-start; the key is added to root's. SSH makes its host keys at the first start.
-Setting the password on the web page also sets root's, as on the stock system.
+first start, or on the configuration partition; see below. SSH makes its host
+keys at the first start.
+
+SSH accepts keys only. The file `ssh` in `/var/lib/gluur/state/system` says `on`
+or `off`; the configuration partition and the Go server's web page write it.
+Without that file SSH is on if `/boot/authorized_keys` has a key, and off
+otherwise. Setting the password on the web page also sets
+root's, as on the stock system, but SSH does not take it.
 
 ## Services
 
@@ -49,6 +55,7 @@ Setting the password on the web page also sets root's, as on the stock system.
 | boot | `gluur-fs` | `fs` | S01fs, parts of S02config |
 | boot | `gluur-bootlog-early` | `bootlog early`, `bootlog wait` | |
 | boot | `gluur-kmod` | `kmod start` | S00kmod |
+| boot | `gluur-config` | `config start` | |
 | boot | `gluur-identity` | `identity` | S10uuid |
 | boot | `gluur-usb` | `usb-gadget`, `usbnet` | S03usbdev, S03usbhid, S30rndis |
 | boot | `gluur-board` | `board` | S15kvmhwd |
@@ -88,9 +95,34 @@ before the root file system is mounted leaves nothing.
 | `usb.disk0` | the host sees an empty USB drive, for images of the Go server; a file name in it puts that image in |
 | `usb.rndis0`, `usb.ncm` | USB network |
 
+## Configuration partition
+
+Partition 3 (FAT16, 16 MB, `GLUUR`) is where the owner puts `gluur.toml`,
+`authorized_keys`, `tls.crt` and `tls.key`. `gluur-config` looks there at each
+start, before network, SSH and server:
+
+1. It mounts the partition on `/run/gluur-config`, read-only if there is no such
+   file, so that nothing is written then.
+2. It runs `gluur import-config --from /run/gluur-config --state STATE
+   --system-out STATE/system`, for at most 60 seconds and not while the server
+   runs. This happens without files too, to clean up after a power cut. Files
+   that were imported are removed. `gluur_program` and `gluur_state` in
+   `/etc/conf.d/gluur` say where program and `STATE` are. If there is no such
+   program, the files stay as they are and `result.txt` says so.
+3. It unmounts the partition and removes the name `/dev/mmcblk0p3`, so that the
+   Go server cannot show it to the host.
+4. It checks and applies what is in `STATE/system`. This happens at every start,
+   with or without the partition, so it does not matter where a power cut comes:
+   `authorized_keys` becomes root's list, together with the keys in
+   `/boot/authorized_keys`; **keys that were added by hand are lost.** `hostname`
+   goes before `/boot/hostname`. `gluur-ssh` reads `ssh`; `on` needs a key.
+
+A missing, damaged, full or read-only partition does not stop the start. The
+start log has lines with `settings:`, never with a value.
+
 ## Data partition
 
-Partition 3 is the rest of the card behind the system, with ext4 and the label
+Partition 4 is the rest of the card behind the system, with ext4 and the label
 `GLUUR-DATA`. It is mounted on `/data` with `nosuid,nodev,noexec`, for the images
 of the virtual drive. Programs cannot run from it, so the server's versions
 belong on the system partition, for example in `/var/lib/gluur/versions`.
@@ -107,15 +139,19 @@ After a power cut the next start sees the note and begins again. Without a note
 nothing formats the partition. A partition of ours that was mounted before is
 kept even with a note, so the data also survives a new image on the same card.
 
+A card with the older layout has the data on partition 3. If only its system is
+replaced, `/data` stays off and nothing is changed; a complete new image finds
+the data and keeps it. If partition 3 is missing, partition 4 is not made.
+
 Without `/data` everything else works. `logread` and the start log say why, in a
 line with `/data:`. The folder is then locked, so that images do not fill the
 system. If the line says `NOT USED`:
 
-    e2fsck -f /dev/mmcblk0p3         # repair it and look at what it says, or
+    e2fsck -f /dev/mmcblk0p4         # repair it and look at what it says, or
     /usr/lib/gluur/data erase        # make it anew: EVERYTHING ON IT IS LOST
 
 The host never sees the partition as a disk. The Go server could do that, by the
-name `/dev/mmcblk0p3`, so the name goes away while `/data` is mounted; its web
+name of its device, so the name goes away while `/data` is mounted; its web
 page then shows an error. `/usr/lib/gluur/data stop` unmounts and brings it back.
 
 ## Who defines the USB device
@@ -129,7 +165,8 @@ it. `usb_by_server` in `/etc/conf.d/gluur`:
 | `yes` | the Rust server | `usb-gadget` does nothing, and there is no USB network |
 
 The Rust server's roles have users and groups without shell and password:
-`gluur-web` 8101, `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104.
+`gluur-web` 8101, `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104,
+`gluur-net` 8105.
 
 ## For an SD card image
 
@@ -139,22 +176,22 @@ The `image` repository makes one. What it relies on:
 |---|---|---|---|
 | 1, active, type 0x0C | FAT16 | `boot` | see below; 16 MB on the stock image |
 | 2, type 0x83 | ext4 | `rootfs` | this archive, unpacked as root |
-| 3 | ext4 | | do not make it: the first start does |
+| 3, type 0x0E | FAT16 | | settings, 16 MB, before partition 2 on the card |
+| 4 | ext4 | | do not make it: the first start does |
 
 - The numbers matter, the labels do not: the services use `/dev/mmcblk0p1` to
-  `p3`. The ramdisk in `boot.sd` mounts `/dev/mmcblk0p2`
+  `p4`. The ramdisk in `boot.sd` mounts `/dev/mmcblk0p2`
   by name, does not read `root=`, and grows nothing.
 - `/etc/fstab` is in the archive and needs no change. It has `/dev/root` for `/`
   and a tmpfs for `/tmp`. `gluur-fs` mounts `/boot`, `gluur-data` mounts `/data`.
 - Make the ext4 file system with `-O ^orphan_file`: that feature is newer than
   the 5.10 kernel.
 - Partition 1: `fip.bin` and `boot.sd` (required; 13 MB together with our
-  kernel). Optional: `authorized_keys`, without which nobody can log in over
-  SSH; the flag files above; `ver` (name of the image, shown on the web page).
+  kernel). Optional: `authorized_keys`, which switches SSH on; the flag files above; `ver` (name of the image, shown on the web page).
 - Files to add to partition 2: those in the table under "Build". Encoder
   firmware and video modules are required for a picture. The modules have to
   match the kernel in `boot.sd`.
-- Give partition 2 its final size, 2 GB, in the partition table. Its file system
+- Give partition 2 its final size, up to 2080 MB on the card, in the partition table. Its file system
   may be smaller: `gluur-fs` grows it at the first start. With modules, firmware
   and server it holds about 70 MB, so 256 MB in the image is enough.
 - Do not start the image before copying it: the first start makes the SSH host
@@ -176,6 +213,7 @@ The `image` repository makes one. What it relies on:
 - The data partition is ext4 and not exFAT, and is never shown to the host.
 - Holding the button for 9 seconds clears the web login only, and does not make
   the root password `root`.
+- SSH accepts keys only, and is off unless it was switched on.
 - The display, the setup Wi-Fi and the USB maker and product say Gluur.
 - The server runs from `/kvmapp/server`, not from a copy in `/tmp`.
 - `/boot/eth.mac` works (upstream reads another name).

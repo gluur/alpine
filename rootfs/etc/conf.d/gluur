@@ -5,6 +5,11 @@
 # itself, as the Rust server does; the script and the USB network are then off.
 usb_by_server=no
 
+# The program that reads the configuration partition ("gluur import-config"), and
+# the folder of its state. Without the program the files there are left alone.
+gluur_program=/usr/bin/gluur
+gluur_state=/var/lib/gluur/state
+
 # Encoder: our own firmware
 export KVM_ENCODER_HEIGHT_PAD=1
 export KVM_H264_MINQP=20

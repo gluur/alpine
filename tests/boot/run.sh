@@ -20,7 +20,9 @@ mkdir -p "$r/kvmapp/server/web" "$r/kvmapp/kvm_system"
 cp "$work/standin" "$r/kvmapp/server/NanoKVM-Server"
 cp "$work/standin" "$r/kvmapp/kvm_system/kvm_system"
 echo x > "$r/usr/share/fw_vcodec/coda980.bin"
-for name in kmod board identity usb-gadget usbnet eth wifi data; do
+ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+cp "$work/key.pub" "$r/boot/authorized_keys" # or SSH stays off
+for name in kmod board identity usb-gadget usbnet eth wifi data config; do
 	printf '#!/bin/sh\necho "%s $*" >> /order\n' "$name" > "$r/usr/lib/gluur/$name"
 done
 for d in null zero random urandom; do : > "$r/dev/$d"; done
@@ -36,7 +38,7 @@ sed -i 's/avahi -D/avahi -D --no-drop-root --no-chroot/' "$r/etc/init.d/S50avahi
 
 # A module that does not load, an unknown chip number, a board that is not
 # recognised: network, SSH and the server still have to start.
-for name in kmod identity usb-gadget board data; do
+for name in kmod identity usb-gadget board data config; do
 	[ -z "${BROKEN:-}" ] || echo "exit 1" >> "$r/usr/lib/gluur/$name"
 done
 
@@ -79,6 +81,7 @@ cp "$r/order" "$work/order" 2> /dev/null || fail "nothing ran"
 [ -z "${VERBOSE:-}" ] || cat "$work/log" "$work/order"
 cat > "$work/want" <<-'EOF'
 	kmod start
+	config start
 	identity 
 	usb-gadget normal start
 	usbnet start

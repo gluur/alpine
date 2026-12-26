@@ -260,7 +260,7 @@ for mode in S03usbdev S03usbhid; do
 	done
 done
 tracer=
-for disk in /dev/mmcblk0p3 /dev/mmcblk0 /data/link; do
+for disk in /dev/mmcblk0p3 /dev/mmcblk0p4 /dev/mmcblk0 /data/link; do
 	usb_root
 	mkdir -p "$r/data"
 	ln -s /dev/mmcblk0p3 "$r/data/link"
@@ -301,9 +301,9 @@ fs_root() { # partitions "name:major:minor:start:size", root device number, bloc
 	stub parted <<-'EOF'
 		[ "$1 $2" = "-s /dev/mmcblk0" ] || exit 1
 		set -- $3
-		p=/sys/class/block/mmcblk0p3
+		p=/sys/class/block/mmcblk0p4
 		mkdir -p $p
-		echo 179:3 > $p/dev
+		echo 179:4 > $p/dev
 		echo "${4%s}" > $p/start
 		echo $((${5%s} - ${4%s} + 1)) > $p/size
 	EOF
@@ -319,23 +319,24 @@ fs_root() { # partitions "name:major:minor:start:size", root device number, bloc
 }
 calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mke2fs|resize|mount |swapon|e2fsck)' > "$work/b" || :; }
 big="mmcblk0:179:0:0:62333952"
-p2="mmcblk0p2:179:2:65536:4194304"
-p3="mmcblk0p3:179:3:4259840:58073088"
+p2="mmcblk0p2:179:2:98304:4161536"
+p3="mmcblk0p3:179:3:65536:32768"
+p4="mmcblk0p4:179:4:4259840:58073088"
 new=var/lib/gluur/new-data
 
-fs_root "$big $p2" 179:2
+fs_root "$big $p2 $p3" 179:2
 calls /usr/lib/gluur/fs start
 grep -q '^resize2fs /dev/mmcblk0p2$' "$work/b" || fail "system not grown: $(cat "$work/b")"
 ! grep -qE '^(parted|mke2fs)' "$work/b" || fail "fs changes partitions"
-fs_root "$big $p2" 179:2 524288
+fs_root "$big $p2 $p3" 179:2 524288
 calls /usr/lib/gluur/fs start
 ! grep -q '^resize2fs' "$work/b" || fail "system grown twice"
 
 data_case() { # what, expected: made kept refused
 	calls /usr/lib/gluur/data start
 	made=no mounted=no
-	grep -q '^mke2fs .*/dev/mmcblk0p3$' "$work/b" && made=yes
-	grep -q '^mount -t ext4 -o nosuidnodevnoexecnoatime /dev/mmcblk0p3 /data$' "$work/b" && mounted=yes
+	grep -q '^mke2fs .*/dev/mmcblk0p4$' "$work/b" && made=yes
+	grep -q '^mount -t ext4 -o nosuidnodevnoexecnoatime /dev/mmcblk0p4 /data$' "$work/b" && mounted=yes
 	case "$2" in
 	made) want="yes yes" ;;
 	kept) want="no yes" ;;
@@ -349,43 +350,49 @@ used="Filesystem volume name:   GLUUR-DATA
 Last mount time:          Fri Dec 25 12:00:00 2026
 Block count:              7259136
 Block size:               4096"
-fs_root "$big $p2" 179:2
+fs_root "$big $p2 $p3" 179:2
 data_case "empty card" made
 grep -q '^parted -s /dev/mmcblk0 mkpart primary ext4 4259840s 62332927s$' "$work/b" || fail "place: $(cat "$work/b")"
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"
 data_case "cut while formatting" made
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"; echo "$used" > "$r/super"
 data_case "a note, but in use before" kept
-fs_root "$big $p2" 179:2
+fs_root "$big $p2 $p3" 179:2
 echo "$used" > "$r/super"
 data_case "new image on a used card" kept
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 mkdir -p "$r/var/lib/gluur"; echo "4259840 1000" > "$r/$new"
 data_case "a note for another place" kept
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 data_case "no note" kept
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 stub e2fsck <<-'EOF'
 	exit 4
 EOF
 data_case "damaged" refused
 unreadable=1
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p2 $p3 $p4" 179:2
 unreadable=0
 data_case "another file system" refused
 ! grep -q '^e2fsck' "$work/b" || fail "e2fsck on another file system"
-fs_root "$big $p2 $p3" 179:3
-data_case "started from partition 3" refused
+fs_root "$big $p2 $p3 $p4" 179:4
+data_case "started from partition 4" refused
 fs_root "$big" 0:30
 data_case "not started from the card" refused
 for size in 3872256 4259840 4782080; do
-	fs_root "mmcblk0:179:0:0:$size mmcblk0p2:179:2:65536:$((size < 4259840 ? size - 65536 : 4194304))" 179:2
+	fs_root "mmcblk0:179:0:0:$size $p3 mmcblk0p2:179:2:98304:$((size < 4259840 ? size - 98304 : 4161536))" 179:2
 	data_case "small card, $size" refused
 	! grep -q '^parted' "$work/b" || fail "partition on a small card"
 	grep -q 'card is too small' "$work/log" || fail "small card: $(cat "$work/log")"
 done
+fs_root "$big $p2" 179:2
+data_case "no partition 3" refused
+! grep -q '^parted' "$work/b" || fail "partition with another number"
+fs_root "$big mmcblk0p2:179:2:65536:4194304 mmcblk0p3:179:3:4259840:58073088" 179:2
+data_case "older layout" refused
+! grep -qE '^(parted|e2fsck)' "$work/b" && grep -q 'older layout' "$work/log" || fail "older layout: $(cat "$work/log")"
 echo "ok: fs grows the system once; data formats only what it just made, and says why it does not"
 
 # --- names and addresses
@@ -504,46 +511,255 @@ trace $I/S30wifi stop > "$work/b"
 [ ! -e "$r/tmp/wifiap" ] || fail "/tmp/wifiap left"
 echo "ok: wifi: client, access point and stop"
 
+# --- settings from the configuration partition. The card is a folder here and the
+# program is made up; tests/qemu.py of the image repository does it for real.
+conf_root() {
+	new_root sync logger
+	mkdir -p "$r/card" "$r/sys/class/block/mmcblk0p3" "$r/dev" "$r/var/lib" "$r/run"
+	echo 179:3 > "$r/sys/class/block/mmcblk0p3/dev"
+	: > "$r/dev/mmcblk0p3"
+	: > "$r/dev/null"
+	stub mknod <<-EOF
+		: > /dev/mmcblk0p3
+	EOF
+	stub mountpoint <<-'EOF'
+		[ "$1 $2" = "-d /" ] && echo 179:2
+	EOF
+	stub pidof <<-'EOF'
+		[ "$1" = gluur ] && [ -e /running ]
+	EOF
+	stub mount <<-'EOF'
+		case "$*" in
+		"-t vfat -o ro,nodev,nosuid,noexec,umask=077 /dev/mmcblk0p3 /run/gluur-config")
+			[ ! -e /unreadable ] && rmdir /run/gluur-config && ln -s /card /run/gluur-config ;;
+		"-o remount,rw /run/gluur-config") echo x >> /writable; [ ! -e /readonly ] ;;
+		*) echo "mount $*" >> /strange; exit 1 ;;
+		esac
+	EOF
+	stub umount <<-'EOF'
+		[ -L "$1" ] && rm "$1" && mkdir "$1"
+	EOF
+	program <<-'EOF'
+		cp /want/* "$out/" 2> /dev/null
+		rm -f "$from/gluur.toml" "$from/tls.key" "$from/tls.crt" "$from/authorized_keys"
+	EOF
+	mkdir "$r/want"
+}
+program() { # body
+	{
+		# shellcheck disable=SC2016
+		printf '#!/bin/sh\n[ "$1 $2 $4 $6" = "import-config --from --state --system-out" ] || exit 9\n'
+		# shellcheck disable=SC2016
+		printf 'from=$3 state=$5 out=$7; echo run >> /runs; echo "a secret-word"\n'
+		cat
+	} > "$r/usr/bin/gluur"
+	chmod 755 "$r/usr/bin/gluur"
+}
+conf() { # runs once and checks what must always be so
+	rm -f "$r/run/gluur-hostname"
+	in_root /usr/lib/gluur/config start > "$work/log" 2>&1 && status=0 || status=$?
+	[ ! -L "$r/run/gluur-config" ] && [ ! -e "$r/strange" ] || fail "config: left mounted: $1"
+	[ ! -e "$r/dev/mmcblk0p3" ] || fail "config: the partition can be shown to the host: $1"
+	! grep -q secret-word "$work/log" || fail "config: a secret in the log: $1"
+}
+runs() { [ "$(cat "$r/runs" 2> /dev/null | wc -l)" = "$1" ] || fail "config: $2: the program ran $(cat "$r/runs" | wc -l) times"; }
+res() { grep -qF "$1" "$r/card/result.txt" || fail "config: result.txt should say: $1: $(cat "$r/card/result.txt" "$work/log")"; }
+named() { [ "$(cat "$r/run/gluur-hostname" 2> /dev/null)" = "$1" ] || fail "config: hostname, not $1: $(cat "$work/log")"; }
+keys=$r/root/.ssh/authorized_keys
+out=$r/var/lib/gluur/state/system
+for k in k1 k2; do ssh-keygen -q -t ed25519 -N '' -C $k -f "$work/$k"; done
+
+conf_root
+conf "empty partition"
+runs 1 "without files"
+[ -z "$(ls "$r/card")" ] && [ ! -e "$r/writable" ] || fail "config: writes to a card without files"
+[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 755 700 " ] || fail "config: modes of the state"
+echo x > "$r/card/gluur.toml.txt"
+conf "wrong name"
+res "Rename gluur.toml.txt"
+rm "$r/usr/bin/gluur" "$r/card/gluur.toml.txt" "$r/card/result.txt"
+conf "no program, no files"
+[ -z "$(ls "$r/card")" ] || fail "config: writes to a card without files"
+echo "secret-word" > "$r/card/gluur.toml"
+conf "no program"
+res "cannot import settings"
+[ "$(cat "$r/card/gluur.toml")" = secret-word ] || fail "config: files changed without the program"
+
+conf_root
+echo x > "$r/card/tls.key.old"
+conf "left by a power cut"
+[ -e "$r/writable" ] || fail "config: the rest of a power cut cannot be removed"
+echo x > "$r/card/gluur.toml"
+: > "$r/running"
+conf "server runs"
+runs 1 "server runs"
+
+conf_root
+echo x > "$r/card/gluur.toml"
+echo kvm-1 > "$r/want/hostname"; printf '%s\r' "$(cat "$work/k1.pub")" > "$r/want/authorized_keys"
+conf "all"
+[ "$status" = 0 ] && cmp "$keys" "$work/k1.pub" && [ "$(stat -c %a "$keys" "$r/root/.ssh" | tr '\n' ' ')" = "600 700 " ] || fail "config: keys: $(cat "$work/log")"
+named kvm-1
+# At every start, whatever is with the card
+cp "$work/k2.pub" "$keys"
+: > "$r/unreadable"
+conf "damaged"
+[ "$status" = 1 ] && cmp "$keys" "$work/k1.pub" || fail "config: not applied without the partition"
+named kvm-1
+rm -r "$r/sys/class/block/mmcblk0p3"
+conf "no partition"
+[ "$status" = 0 ] || fail "config: no partition"
+named kvm-1
+runs 1 "without the partition"
+# The keys of the image stay, and nothing is written twice
+printf '%s\r\n' "$(cat "$work/k2.pub")" > "$r/boot/authorized_keys"
+conf "keys in the image"
+cat "$work/k1.pub" "$work/k2.pub" | cmp - "$keys" || fail "config: keys of the image"
+before=$(stat -c %i "$keys")
+conf "again"
+[ "$(stat -c %i "$keys")" = "$before" ] || fail "config: the same keys are written again"
+in_root /usr/lib/gluur/identity > "$work/b" 2>&1 || :
+[ "$(cat "$r/etc/hostname")" = kvm-1 ] || fail "config: identity does not take the hostname"
+
+# Values that the program should not have let through
+long=$(printf '%064d' 0)
+for bad in "hostname a b" "hostname -a" "hostname $long" "hostname ../x" "hostname " \
+	"authorized_keys nonsense" "authorized_keys -----BEGIN OPENSSH PRIVATE KEY-----"; do
+	conf_root
+	mkdir -p "$out"
+	printf '%s\n' "${bad#* }" > "$out/${bad%% *}"
+	conf "$bad"
+	named ""
+	grep -q "NOT applied" "$work/log" && [ ! -e "$keys" ] || fail "config: accepted: $bad"
+done
+for link in hostname authorized_keys; do
+	conf_root
+	mkdir -p "$out"
+	echo good > "$r/good"; cp "$work/k1.pub" "$r/good-keys"
+	ln -s "/$([ $link = hostname ] && echo good || echo good-keys)" "$out/$link"
+	conf "link"
+	named ""
+	grep -q "NOT applied: $link" "$work/log" && [ ! -e "$keys" ] || fail "config: follows a link: $link"
+done
+
+# The program refuses or hangs; what was there before is applied
+conf_root
+mkdir -p "$out"; echo before > "$out/hostname"
+echo x > "$r/card/gluur.toml"
+program <<-'EOF'
+	exit 1
+EOF
+conf "refused"
+[ "$status" = 1 ] || fail "config: refused"
+named before
+program <<-'EOF'
+	exec sleep 100
+EOF
+sed -i 's/^LIMIT=60 /LIMIT=1 /' "$r/usr/lib/gluur/config"
+conf "hangs"
+[ "$status" = 1 ] || fail "config: hangs"
+named before
+conf_root
+echo x > "$r/card/gluur.toml"
+: > "$r/readonly"
+conf "read only"
+runs 1 "read only: the program remembers what it did"
+
+# The power goes at each command after the import: it is all there at the next start
+conf_root
+echo kvm-1 > "$r/want/hostname"; cp "$work/k1.pub" "$r/want/authorized_keys"
+echo x > "$r/card/gluur.toml"
+rm -rf "$work/clean"
+cp -a "$r" "$work/clean"
+steps=0
+for at in $(seq 1 150); do
+	rm -rf "$r"; cp -a "$work/clean" "$r"
+	for name in mv rm cp cat sync awk chmod umount; do
+		[ $name = umount ] || rm -f "$r/stubs/$name"
+		[ $name != umount ] || mv "$r/stubs/umount" "$r/umount"
+		real=$(case $name in sync) echo : ;; umount) echo /umount ;; awk) echo /usr/bin/awk ;; *) echo /bin/$name ;; esac)
+		stub $name <<-EOF
+			echo >> /count # two can run at the same time
+			[ ! -e /at ] || [ "\$(wc -l < /count)" -lt "\$(/bin/cat /at)" ] || kill -9 -1
+			$real "\$@"
+		EOF
+	done
+	echo "$at" > "$r/at"
+	# Not as process 1, which could not be killed from inside.
+	# shellcheck disable=SC2016
+	in_root_proc sh -c '/usr/lib/gluur/config start; exit $?' > "$work/log" 2>&1 && ended=yes || ended=no
+	rm -f "$r/at"
+	rm -rf "$r/run/gluur-config"
+	conf "cut at $at"
+	cmp -s "$keys" "$work/k1.pub" && [ ! -e "$r/card/gluur.toml" ] || fail "config: cut at $at: $(cat "$work/log")"
+	named kvm-1
+	[ "$ended" = no ] || break
+	steps=$at
+done
+[ "$steps" -gt 8 ] && [ "$steps" -lt 150 ] || fail "config: $steps places for a cut"
+rm -rf "$work/clean"
+echo "ok: config: always runs the program, applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
+
 # --- SSH, with the real sshd
 new_root
-mkdir -p "$r/etc/kvm" "$r/var/empty"
+mkdir -p "$r/etc/kvm" "$r/var/empty" "$r/var/lib/gluur"
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
-printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/boot/authorized_keys"
+printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/boot/keys"
 cat > "$r/ssh.sh" <<-EOF
 	mount -t proc proc /proc
 	ip link set lo up
-	$I/S50sshd start; $I/S50sshd start
-	sleep 1
-	pidof sshd | wc -w
+	S=/var/lib/gluur/state/system/ssh
+	n() { sleep 1; echo "\$1 \$(pidof sshd | wc -w) \$(ls /etc/kvm)"; }
+	$I/S50sshd start; n "no key"
+	mkdir -p /var/lib/gluur/state/system; echo on > \$S; $I/S50sshd start; n "on without a key"
+	mv /boot/keys /boot/authorized_keys
+	echo off > \$S; $I/S50sshd start; n "off wins over the key"
+	echo nonsense > \$S; $I/S50sshd start; n nonsense
+	echo on > /good; ln -sf /good \$S; $I/S50sshd start; n link
+	rm \$S; $I/S50sshd start; $I/S50sshd start; n "key in the image"
 	stat -c %a /root/.ssh/authorized_keys /etc/ssh/ssh_host_ed25519_key
-	/usr/sbin/sshd -T | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords) '
+	/usr/sbin/sshd -T | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords|passwordauthentication|kbdinteractiveauthentication) ' | sort
 	grep -c . /root/.ssh/authorized_keys
-	$I/S50sshd permanent_off; sleep 1; pidof sshd | wc -w; ls /etc/kvm/ssh_stop
-	$I/S50sshd start; pidof sshd | wc -w
-	: > /boot/start_ssh_once; $I/S50sshd start; sleep 1; pidof sshd | wc -w; ls /boot/start_ssh_once 2>&1
+	$I/S50sshd permanent_off; n permanent_off; cat \$S
+	$I/S50sshd start; n start
+	: > /boot/start_ssh_once; $I/S50sshd start; n once; ls /boot/start_ssh_once 2>&1
 	$I/S50sshd stop; sleep 1
-	$I/S50sshd permanent_on; sleep 1; pidof sshd | wc -w
+	$I/S50sshd permanent_on; n permanent_on; cat \$S
 	$I/S50sshd stop
 	printf 'Secret-1\nSecret-1\n' | passwd root > /dev/null 2>&1; grep -c '^root:\\$' /etc/shadow
 EOF
 in_machine sh /ssh.sh > "$work/b" 2>&1 || :
 cat > "$work/a" <<-'EOF'
-	ssh-keygen: generating new host keys: RSA ECDSA ED25519 MLDSA44-ED25519
-	1
-	600
-	600
-	permitrootlogin yes
-	permitemptypasswords no
-	1
-	0
-	/etc/kvm/ssh_stop
 	SSH does not start
-	0
+	no key 0 ssh_stop
+	There is no key for SSH
+	SSH does not start
+	on without a key 0 ssh_stop
+	SSH does not start
+	off wins over the key 0 ssh_stop
+	SSH does not start
+	nonsense 0 ssh_stop
+	SSH does not start
+	link 0 ssh_stop
+	ssh-keygen: generating new host keys: RSA ECDSA ED25519 MLDSA44-ED25519
+	key in the image 1
+	600
+	600
+	kbdinteractiveauthentication no
+	passwordauthentication no
+	permitemptypasswords no
+	permitrootlogin prohibit-password
 	1
+	permanent_off 0 ssh_stop
+	off
+	SSH does not start
+	start 0 ssh_stop
+	once 1 ssh_stop
 	ls: /boot/start_ssh_once: No such file or directory
-	1
+	permanent_on 1
+	on
 	1
 EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
-echo "ok: ssh: host keys at the first start, ssh_stop, start_ssh_once, permanent_on/off, passwd from standard input"
+echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, ssh_stop, start_ssh_once, permanent_on/off, passwd from standard input"

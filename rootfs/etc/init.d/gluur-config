@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="Settings from the configuration partition"
+
+depend() {
+	need gluur-fs
+	after gluur-bootlog-early gluur-kmod hostname swclock seedrng
+	before gluur-identity gluur-usb net logger
+}
+
+start() {
+	ebegin "Looking for new settings"
+	/usr/lib/gluur/config start
+	eend $? "No new settings"
+	# The start goes on with the settings that are there.
+	return 0
+}

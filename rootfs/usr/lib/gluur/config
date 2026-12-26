@@ -1,0 +1,136 @@
+#!/bin/sh
+# Takes over the settings that the owner put on the small FAT partition GLUUR
+# (partition 3), before network, SSH and server start. See "Configuration
+# partition" in the README.
+#
+# "gluur import-config" reads and checks the files, stores what is in them and
+# removes them. It runs whenever the partition can be mounted, also without
+# files, to clean up after a power cut. For root's keys, the hostname and SSH it
+# leaves files in $OUT, on the system partition. They are checked again and
+# applied at every start: the keys and the hostname here, SSH in "ssh".
+#
+# Nothing here stops the start: whatever goes wrong is said and passed over. No
+# setting may be printed, because the start log keeps what services say.
+. /usr/lib/gluur/common.sh
+umask 077
+PART=mmcblk0p3
+DEV=/dev/$PART
+CARD=/run/gluur-config
+LIMIT=60 # seconds for the program
+gluur_program=/usr/bin/gluur
+gluur_state=/var/lib/gluur/state
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+OUT=$gluur_state/system
+
+say() { echo "settings: $*"; }
+
+# Only when it says something else than before: this can be at each start.
+result() {
+	[ "$(cat "$CARD/result.txt" 2> /dev/null)" = "$1" ] || printf '%s\n' "$1" 2> /dev/null > "$CARD/result.txt"
+}
+
+# Files of the owner, or what a power cut left of them. FAT takes any case.
+files() {
+	for f in gluur.toml tls.crt tls.key authorized_keys; do
+		[ ! -e "$CARD/$f" ] && [ ! -e "$CARD/$f.old" ] || return 0
+	done
+	return 1
+}
+
+import() {
+	found=no
+	if files; then
+		found=yes
+		# Without files nothing is written to the card.
+		mount -o remount,rw "$CARD" 2> /dev/null || say "the partition can only be read"
+	elif [ -e "$CARD/gluur.toml.txt" ]; then
+		say "there is a gluur.toml.txt, not a gluur.toml"
+		mount -o remount,rw "$CARD" 2> /dev/null
+		result "Nothing was imported. Rename gluur.toml.txt to gluur.toml. Windows hides the .txt unless you let it show file name extensions."
+	fi
+	if [ ! -x "$gluur_program" ]; then
+		[ $found = yes ] || return 0
+		say "files are there, but this server cannot import them"
+		result "Nothing was imported and no file was changed: the server on this device cannot import settings. Remove files with passwords or keys from this partition."
+		return 0
+	fi
+	# What it prints goes to RAM only, and not into the start log.
+	timeout -k 5 $LIMIT "$gluur_program" import-config --from "$CARD" --state "$gluur_state" --system-out "$OUT" \
+		< /dev/null > /run/gluur-import.log 2>&1
+	status=$?
+	if [ $status != 0 ]; then
+		say "NOT imported (status $status), see result.txt on the partition"
+		return 1
+	fi
+	[ $found = no ] || say "imported"
+}
+
+look() {
+	if [ ! -e "/sys/class/block/$PART" ]; then
+		say "this card has no configuration partition"
+		return 0
+	fi
+	! is_root_device $PART || return 0
+	# It keeps the users in memory, and would write the old ones back.
+	if pidof "${gluur_program##*/}" > /dev/null; then
+		say "NOT imported: the server is running"
+		return 1
+	fi
+	mkdir -p "$CARD"
+	show_node $PART
+	# To look, without writing to the card.
+	if mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "$DEV" "$CARD" 2> /dev/null; then
+		import
+		status=$?
+		sync
+		umount "$CARD" || umount -l "$CARD"
+	else
+		say "the configuration partition is damaged or has another file system"
+		status=1
+	fi
+	# As with /data: the Go server cannot give it to the attached computer.
+	hide_node $PART
+	return $status
+}
+
+given() { [ -e "$OUT/$1" ] || [ -L "$OUT/$1" ]; }
+
+# A plain file of a sensible size.
+sound() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 65536 ]; }
+
+apply_keys() {
+	keys=/root/.ssh/authorized_keys
+	sound "$OUT/authorized_keys" && count_keys "$OUT/authorized_keys" > /dev/null || return 1
+	mkdir -p /root/.ssh && chmod 700 /root/.ssh || return 1
+	# Keys in the image stay valid, see "ssh". awk: a last line without its end.
+	set -- "$OUT/authorized_keys"
+	[ ! -s /boot/authorized_keys ] || set -- "$@" /boot/authorized_keys
+	awk '{ sub(/\r$/, "") } !had[$0]++' "$@" > "$keys.tmp" || return 1
+	if cmp -s "$keys.tmp" "$keys"; then rm "$keys.tmp"; else sync && mv "$keys.tmp" "$keys" && sync; fi
+}
+
+# For "identity", which sets it.
+apply_hostname() {
+	sound "$OUT/hostname" || return 1
+	name=$(cat "$OUT/hostname")
+	case "$name" in '' | -* | *- | *[!A-Za-z0-9-]*) return 1 ;; esac
+	[ ${#name} -le 63 ] && put "$name" /run/gluur-hostname
+}
+
+case "${1:-}" in
+start)
+	# The roles of the server go through the first two.
+	[ -d "$gluur_state" ] || (umask 022 && mkdir -p "$gluur_state")
+	mkdir -p "$OUT"
+	look
+	status=$?
+	! given authorized_keys || apply_keys || say "NOT applied: authorized_keys"
+	! given hostname || apply_hostname || say "NOT applied: hostname"
+	exit $status
+	;;
+*)
+	echo "usage: $0 start" >&2
+	exit 2
+	;;
+esac

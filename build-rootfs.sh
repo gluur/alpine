@@ -100,6 +100,7 @@ account gluur-web 8101 "Gluur web"
 account gluur-video 8102 "Gluur video"
 account gluur-input 8103 "Gluur input"
 account gluur-drive 8104 "Gluur drive"
+account gluur-net 8105 "Gluur network"
 grep -q '^root:[*!]' "$root/etc/shadow" || die "root is not locked"
 
 # busybox-extras: only the applet we call
@@ -137,7 +138,7 @@ runlevel() { # runlevel, services
 }
 runlevel sysinit devfs sysfs dmesg
 runlevel boot root localmount bootmisc hostname swclock sysctl seedrng loopback syslog klogd \
-	gluur-fs gluur-bootlog-early gluur-kmod gluur-identity gluur-usb gluur-board
+	gluur-fs gluur-bootlog-early gluur-config gluur-kmod gluur-identity gluur-usb gluur-board
 runlevel default gluur-eth gluur-ssh gluur-data gluur gluur-wifi gluur-optional ntpd gluur-bootlog
 runlevel shutdown killprocs savecache mount-ro
 

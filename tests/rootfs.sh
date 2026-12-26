@@ -24,7 +24,7 @@ tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && f
 
 [ "$(tar -tvzf "$work/a.tar.gz" | grep -cE '^drwxrwxrwt .* \./(var/)?tmp/$')" = 2 ] || fail "mode of /tmp and /var/tmp"
 
-for role in web:8101 video:8102 input:8103 drive:8104; do
+for role in web:8101 video:8102 input:8103 drive:8104 net:8105; do
 	name=gluur-${role%:*} id=${role#*:}
 	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"
 	tar -xzOf "$work/a.tar.gz" ./etc/group | grep -qx "$name:x:$id:" || fail "group $name"

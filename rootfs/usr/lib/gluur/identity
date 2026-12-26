@@ -6,7 +6,9 @@ hash=$(uid_hash)
 
 set_hostname() {
 	prefix=$(first_line "/boot/hostname.prefix")
-	new=$(first_line "/boot/hostname")
+	# From the configuration partition, checked there
+	new=$(first_line "/run/gluur-hostname")
+	[ -n "$new" ] || new=$(first_line "/boot/hostname")
 	old=$(first_line "/etc/hostname")
 	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-kvm}-$hash
 	new=${new:-${old:-kvm}}

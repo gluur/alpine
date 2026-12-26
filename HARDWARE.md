@@ -47,7 +47,8 @@ board once, as upstream does.
 - `kmod`: loads the modules. `soph_mipi_rx` gets `lt_int=1` if it has that
   parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
 - `fs`: grows the file system of partition 2 of `/dev/mmcblk0`, not the partition.
-- `data`: makes, formats and mounts partition 3.
+- `data`: makes, formats and mounts partition 4.
+- `config`: mounts partition 3, and removes imported files from it.
 - `/dev/watchdog` is not used.
 
 ## Left out on purpose

@@ -19,7 +19,7 @@
 # Nothing here is needed for the start of the system.
 . /usr/lib/gluur/common.sh
 DISK=mmcblk0
-PART=${DISK}p3
+PART=${DISK}p4
 DEV=/dev/$PART
 LABEL=GLUUR-DATA
 STATE=/var/lib/gluur
@@ -36,19 +36,18 @@ say() {
 there() { [ -e "/sys/class/block/$PART" ]; }
 place() { echo "$(sectors $PART start) $(sectors $PART size)"; }
 
-# See hide.
-show() {
-	# shellcheck disable=SC2046 # major and minor
-	[ -b "$DEV" ] || mknod -m 600 "$DEV" b $(tr ':' ' ' < "/sys/class/block/$PART/dev")
-}
-
-# The Go server can give the whole partition to the attached computer as a USB
-# disk, by this name. Without the name it cannot; what is mounted stays.
-hide() { rm -f "$DEV"; }
-
 add_partition() {
 	if ! is_root_device ${DISK}p2; then
 		say "not made: the system does not run from partition 2 of the card"
+		return 1
+	fi
+	# parted gives the first free number.
+	if [ ! -e "/sys/class/block/${DISK}p3" ]; then
+		say "not made: partition 3 is missing, so there would be no number 4"
+		return 1
+	fi
+	if [ "$(sectors ${DISK}p3 start)" -gt "$(sectors ${DISK}p2 start)" ]; then
+		say "not made: this card has the older layout, with the data on partition 3. Nothing on it was changed. See 'Data partition' in the README"
 		return 1
 	fi
 	start=$((($(sectors ${DISK}p2 start) + $(sectors ${DISK}p2 size) + 2047) / 2048 * 2048))
@@ -100,7 +99,7 @@ check() {
 
 format() {
 	if [ "$(cat "$NEW")" != "$(place)" ]; then
-		say "partition 3 is not the one that was to be made: not formatted"
+		say "partition 4 is not the one that was to be made: not formatted"
 	elif used; then
 		say "kept the data that was on this card"
 	else
@@ -124,10 +123,10 @@ start() {
 		add_partition || return 1
 	fi
 	if is_root_device $PART; then
-		say "not used: partition 3 is the system"
+		say "not used: partition 4 is the system"
 		return 1
 	fi
-	show
+	show_node $PART
 	if [ -e "$NEW" ]; then
 		if ! format; then
 			say "not made: formatting failed, the next start tries again"
@@ -135,16 +134,16 @@ start() {
 		fi
 	fi
 	if ! check || ! mount -t ext4 -o nosuid,nodev,noexec,noatime "$DEV" /data; then
-		say "NOT USED: partition 3 is damaged or has another file system. Nothing was formatted. See 'Data partition' in the README"
+		say "NOT USED: partition 4 is damaged or has another file system. Nothing was formatted. See 'Data partition' in the README"
 		return 1
 	fi
-	hide
+	hide_node $PART
 	say "$(df -m /data | awk 'NR == 2 {print $4 " MB free of " $2}')"
 }
 
 stop() {
 	! mountpoint -q /data || umount /data || return 1
-	! there || show
+	! there || show_node $PART
 }
 
 case "${1:-}" in

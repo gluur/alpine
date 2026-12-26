@@ -77,6 +77,25 @@ is_root_device() {
 	[ "$dev" = "$(mountpoint -d "/" 2> /dev/null)" ]
 }
 
+# The node in /dev of a partition such as mmcblk0p4. The Go server can give a
+# whole partition to the attached computer as a USB disk, by that name. Without
+# the name it cannot; what is mounted stays.
+show_node() {
+	# shellcheck disable=SC2046 # major and minor
+	[ -b "/dev/$1" ] || mknod -m 600 "/dev/$1" b $(tr ':' ' ' < "/sys/class/block/$1/dev")
+}
+hide_node() { rm -f "/dev/$1"; }
+
+# How many public keys there are in a file. Fails if there is none, or a line
+# that is not one.
+count_keys() {
+	[ -s "$1" ] || return 1
+	! grep -q 'PRIVATE KEY' "$1" || return 1
+	lines=$(grep -vcE '^[[:space:]]*(#|$)' "$1")
+	[ "$lines" -gt 0 ] && [ "$(tr -d '\r' < "$1" | ssh-keygen -l -f - 2> /dev/null | wc -l)" -eq "$lines" ] || return 1
+	echo "$lines"
+}
+
 udhcpd_conf() { # interface, first three numbers of the network
 	cat <<EOF
 start $2.100
