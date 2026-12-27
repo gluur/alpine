@@ -44,16 +44,51 @@ is gone, run with `UPDATE_LOCK=1` and commit the new file.
 
 The archive holds no password, key or Wi-Fi network. Root is locked, also on the
 serial console, which only shows the start. Normal use
-needs no file on the card: the owner opens the web page. SSH is optional. It
-needs a public key in `authorized_keys` on the first partition (`/boot`) or on
-the configuration partition; see below. SSH makes its host keys at the first
-start, in `/var/lib/gluur/ssh`. `/boot/sshd_config` takes the place of
-`/etc/ssh/sshd_config`, but not of these rules.
+needs no file on the card: the owner opens the web page.
 
-SSH accepts keys only. The file `ssh` in `/var/lib/gluur/state/system` says `on`
-or `off`; it comes from the configuration partition.
-Without that file SSH is on if `/boot/authorized_keys` has a key, and off
-otherwise.
+SSH is off in a new device. The owner switches it on in the web page or on the
+configuration partition. Only root can log in, in one of these ways:
+
+- **With the password of the first administrator.** The server keeps the two the
+  same. If that user is removed, disabled or not an administrator, root
+  has no password. SSH does not ask for the login code.
+- **With a key** from `authorized_keys` on the configuration partition or on the
+  first partition (`/boot`).
+
+With neither of them SSH stays off, and the log says why. Two files in
+`/var/lib/gluur/state/system` say what is wanted. The server and the import from
+the configuration partition write them:
+
+| File | Contents |
+|---|---|
+| `ssh` | `on` or `off`. Without this file SSH is on if `/boot/authorized_keys` has a key |
+| `root-password` | One line: a SHA-512-crypt hash with 100000 to 999999 rounds and 16 characters of salt, or `!` for no password. Owner root, mode 0600 |
+
+Anything else in `root-password`, a link, another mode or no file means: no
+password. The hash is checked here again, whoever wrote it.
+
+`/usr/lib/gluur/system-changed` applies both files and returns 0 if that worked.
+The server runs it after a change. It hands the work to `system-apply serve`,
+which init runs, because the server has mounts of its own that `sshd` must not
+get. `system-apply start` does the same at each start, before SSH.
+
+- `/etc/shadow` is a link to `/run/gluur-shadow`. `system-apply` makes it from
+  `/usr/share/gluur/shadow`, in which all accounts are locked. If that fails, no
+  password works and the start goes on.
+- When the password changes or goes, and when SSH is switched off, open SSH
+  sessions end. A new key does not end them.
+- `sshd` allows 3 tries for each connection, 5 connections without a login
+  before it starts to refuse some, and 10 at most. An address with wrong
+  passwords has to wait, longer each time. The rules are in
+  `/usr/lib/gluur/login.sh`. `/boot/sshd_config` takes the place of
+  `/etc/ssh/sshd_config`, but not of these rules, except for its `Match` blocks.
+- The host keys are made when SSH starts for the first time, in
+  `/var/lib/gluur/ssh`: Ed25519 and ECDSA.
+- `/boot/start_ssh_once` starts SSH for one start of the device.
+
+`gluur_system` in `/etc/conf.d/gluur` is the folder of these files. If it is
+empty, the server gets neither `--system-settings` nor `--system-changed`. A
+server that does not know these options needs that.
 
 ## Services
 
@@ -95,6 +130,7 @@ its place.
 | settings, users, certificate, own network | `/var/lib/gluur/state`, from the server |
 | installed servers | `/var/lib/gluur/versions` |
 | SSH host keys, `authorized_keys` | `/var/lib/gluur/ssh` |
+| SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
 | name in the network | `/var/lib/gluur/mdns-name` |
 | type of the board, version of the HDMI chip | `/var/lib/gluur/board`, with the link `/etc/kvm` |
@@ -201,7 +237,7 @@ start, before network, SSH and server:
    with or without the partition, so it does not matter where a power cut comes:
    `authorized_keys` becomes root's list, together with the keys in
    `/boot/authorized_keys`; **keys that were added by hand are lost.** `hostname`
-   goes before `/boot/hostname`. `gluur-ssh` reads `ssh`; `on` needs a key.
+   goes before `/boot/hostname`. `gluur-ssh` reads `ssh` and `root-password`, see "Login".
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.
@@ -298,8 +334,10 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - The server is ours. Nothing of Sipeed's application is in the archive.
 - The data partition is ext4 and not exFAT, and is never shown to the host.
 - Holding the button does not reset any password.
-- SSH accepts keys only, and is off unless it was switched on.
-- The system is read-only: no `apk add`, no `passwd`.
+- SSH is off unless it was switched on. Root has no fixed password: it is the
+  one of the first administrator, or there is none.
+- The system is read-only: no `apk add`, no `passwd`. The password of root changes
+  in the web page.
 - There is no USB network and no access point for the setup.
 - `/boot/eth.mac` works (upstream reads another name).
 - No SSDP: Alpine has no `ssdpd`. No PicoClaw. dnsmasq, Tailscale and Python
@@ -308,8 +346,9 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Tests
 
     tests/lint.sh                       # shellcheck
-    tests/make-root.sh DIR              # x86-64 root for the next two
+    tests/make-root.sh DIR              # x86-64 root for the next four
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
+    ROOT=DIR tests/login/run.sh         # root's password and SSH, with the real sshd and ssh
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
     ROOT=DIR tests/server/run.sh        # starting the server again, and who has the network
     tests/udhcpc/run.sh                 # what udhcpc's answers do to address, routes and names

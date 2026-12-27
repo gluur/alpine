@@ -8,7 +8,7 @@ LEAST=5    # seconds until the next try
 MOST=300   # the longest, and also how long a server has to run to count as good
 PATIENCE=25
 gluur_program=/usr/bin/gluur gluur_state=/var/lib/gluur/state
-gluur_versions='' gluur_listen=0.0.0.0:443 gluur_usb_id='' gluur_board='' gluur_options=''
+gluur_versions='' gluur_listen=0.0.0.0:443 gluur_usb_id='' gluur_board='' gluur_options='' gluur_system=''
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
 child='' ending=no
@@ -55,6 +55,7 @@ while [ $ending = no ]; do
 		echo "server: not started, the type of this board is not known"
 	else
 		set -- run --board "$name" --state "$gluur_state" --listen "$gluur_listen" --network on --name-file /run/gluur-name
+		[ -z "$gluur_system" ] || set -- "$@" --system-settings "$gluur_system" --system-changed /usr/lib/gluur/system-changed
 		[ -z "$gluur_versions" ] || set -- "$@" --versions "$gluur_versions"
 		[ -z "$gluur_usb_id" ] || set -- "$@" --usb-id "$gluur_usb_id"
 		# Always this folder: without the partition nothing can be made in it, and

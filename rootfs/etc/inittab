@@ -5,6 +5,8 @@
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
 ::respawn:/sbin/gluur-card guard
+# Sets root's password and SSH when the server asks for it.
+::respawn:/usr/lib/gluur/system-apply serve
 
 ::ctrlaltdel:/sbin/reboot
 # If a service hangs, the device restarts all the same.

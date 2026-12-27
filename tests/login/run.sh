@@ -1,0 +1,306 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# Root's password and SSH: the real sshd of the root file system, and the ssh of
+# this computer as the client, in a network of their own.
+#
+#   ROOT  as for tests/services/run.sh
+#   CC    a compiler for x86-64 with musl
+#
+# Needs unshare with user namespaces, ssh and openssl. No root rights.
+# shellcheck disable=SC2015 # "a && b || fail": fail does not return
+set -eu
+PATH=$PATH:/usr/sbin:/sbin
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+if [ "${1:-}" != inside ]; then
+	here=$(cd "$(dirname "$0")" && pwd)
+	: "${ROOT:?}"
+	work=$(mktemp -d "${TMPDIR:-/tmp}/login-test.XXXXXX")
+	trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+	cp -a "$ROOT" "$work/root"
+	${CC:-cc} -shared -fPIC -o "$work/root/alone.so" "$here/alone.c"
+	unshare -Urnmpf --kill-child "$here/run.sh" inside "$work" < /dev/null
+	exit
+fi
+
+work=$2
+r=$work/root
+S=$r/var/lib/gluur/state/system
+in_root() { chroot "$r" /usr/bin/env -i LD_PRELOAD=/alone.so PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"; }
+apply() { in_root /usr/lib/gluur/system-apply start >> "$work/said" 2>&1; }
+changed() { in_root /usr/lib/gluur/system-changed >> "$work/said" 2>&1; }
+logs() { cat "$r/log" "$work/said"; }
+
+mkdir -p "$r/stubs" "$r/dev/pts" "$r/run" "$r/var/empty" "$S"
+(umask 077 && mkdir -p "$r/var/lib/gluur/ssh")
+for d in null zero random urandom ptmx tty; do : > "$r/dev/$d"; mount --bind "/dev/$d" "$r/dev/$d"; done
+mount -t proc proc /proc
+mount -t proc proc "$r/proc"
+mount -t devpts devpts "$r/dev/pts" 2> /dev/null || mount --bind /dev/pts "$r/dev/pts"
+ip link set lo up
+# There is only one user and one group.
+sed -i 's/^sshd:x:[0-9]*:[0-9]*:/sshd:x:0:0:/' "$r/etc/passwd"
+printf '#!/bin/sh\necho "$*" >> /chown\n' > "$r/stubs/chown"
+printf '#!/bin/sh\nexit 0\n' > "$r/stubs/mount"
+chmod 755 "$r"/stubs/*
+in_root syslogd -n -O /log -S -s 0 & # everything goes there
+
+n=0
+hash_of() { # password, rounds
+	n=$((n + 1))
+	openssl passwd -6 -salt "rounds=${2:-100000}\$$(printf 'SaltForTest%05d' $n)" "$1"
+}
+password_file() { # contents
+	(umask 077 && printf '%s\n' "$1" > "$S/new") && mv -T "$S/new" "$S/root-password"
+}
+wish() { echo "$1" > "$S/new" && mv -T "$S/new" "$S/ssh"; }
+
+printf '#!/bin/sh\necho x >> "%s/asked"\ncat "%s/password"\n' "$work" "$work" > "$work/askpass"
+chmod 755 "$work/askpass"
+ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+echo 1 > "$work/from"
+login() { # user, more options for ssh; each time from another address
+	who=$1
+	shift
+	from=$(($(cat "$work/from") + 1))
+	echo $from > "$work/from"
+	SSH_ASKPASS=$work/askpass SSH_ASKPASS_REQUIRE=force DISPLAY=x timeout 30 ssh -F /dev/null -b "127.1.$((from / 200)).$((from % 200 + 1))" \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "$@" "$who@127.0.0.1" "${command:-echo in}" 2> "$work/ssh-said"
+}
+with_password() { # password, user
+	printf '%s\n' "$1" > "$work/password"
+	: > "$work/asked"
+	login "${2:-root}" -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=5
+}
+with_key() { login root -i "$work/key" -o IdentitiesOnly=yes -o PasswordAuthentication=no; }
+yes_() { [ "$("$@")" = in ] || fail "$step: cannot log in: $*: $(cat "$work/ssh-said"; logs | tail -n 20)"; }
+# Refused because of the login, and for no other reason
+no_() {
+	[ -z "$("$@" || :)" ] || fail "$step: can log in: $*"
+	! sshd_of_root || grep -qE "Permission denied|Too many authentication failures" "$work/ssh-said" || fail "$step: $*: $(cat "$work/ssh-said")"
+}
+sshd_of_root() { pgrep -x sshd > /dev/null; }
+shadow() { awk -F: '$1 == "root" {print $2}' "$r/run/gluur-shadow"; }
+gives() { # status, command
+	want=$1
+	shift
+	"$@" && got=0 || got=$?
+	[ "$got" = "$want" ] || fail "$step: $* gives $got, not $want: $(logs | tail -n 20)"
+}
+# A session that stays open; $session ends with it.
+open_session() {
+	command='echo in; exec sleep 600' with_key > "$work/session" &
+	session=$!
+	for _ in $(seq 100); do [ ! -s "$work/session" ] || return 0; sleep 0.1; done
+	fail "$step: no session"
+}
+ends() { for _ in $(seq 100); do kill -0 "$session" 2> /dev/null || return 0; sleep 0.1; done; fail "$step: an open session stays"; }
+
+# shellcheck disable=SC2016
+P1='correct horse 1: $x\ "y"' P2='another-Password-2' P3='third_Password_3'
+H1=$(hash_of "$P1") H2=$(hash_of "$P2") H3=$(hash_of "$P3" 999999)
+
+step="a new device"
+gives 0 apply
+[ "$(shadow)" = '*' ] && ! sshd_of_root || fail "$step"
+[ "$(stat -c %a "$r/run/gluur-shadow")" = 640 ] && [ "$(cat "$r/chown")" = "0:42 /run/gluur-shadow.new" ] || fail "$step: mode or owner"
+[ "$(cut -d : -f 2 "$r/run/gluur-shadow" | sort -u | tr '\n' ' ')" = '! * ' ] || fail "$step: an account is open"
+[ "$(wc -l < "$r/run/gluur-shadow")" = "$(wc -l < "$r/usr/share/gluur/shadow")" ] || fail "$step: accounts are missing"
+
+# As init does it
+serve() { while :; do in_root /usr/lib/gluur/system-apply serve || :; sleep 0.2; done; }
+(sleep 1; serve) &
+step="on, with nothing to log in"
+wish on
+gives 1 changed # it waited for the helper too
+! sshd_of_root || fail "$step"
+
+step="password"
+password_file "$H1"
+gives 0 changed
+[ "$(shadow)" = "$H1" ] || fail "$step: shadow"
+yes_ with_password "$P1"
+no_ with_password "$P1 "
+[ "$(wc -l < "$work/asked")" = 3 ] || fail "$step: $(wc -l < "$work/asked") tries in one connection"
+no_ with_password ""
+no_ with_key
+for user in gluur-web nobody sshd none; do no_ with_password "$P1" $user; done
+no_ with_password "$H1"
+echo "ok: root can log in with the password, 3 tries for each connection; no other user can"
+
+step="key and password"
+cp "$work/key.pub" "$r/var/lib/gluur/ssh/authorized_keys"
+yes_ with_key
+yes_ with_password "$P1"
+
+step="another password"
+open_session
+password_file "$H2"
+gives 0 changed
+ends
+no_ with_password "$P1"
+yes_ with_password "$P2"
+yes_ with_key
+
+step="no change"
+open_session
+gives 0 changed
+sleep 0.5
+kill -0 "$session" || fail "$step: the session ended"
+
+step="locked"
+password_file '!'
+gives 0 changed
+ends
+[ "$(shadow)" = '*' ] || fail "$step: shadow"
+no_ with_password "$P2"
+no_ with_password '!'
+no_ with_password '*'
+yes_ with_key
+echo "ok: after a change only the new password works; locked, only the key; open sessions end"
+
+# What is not exactly a hash in a plain file of root's counts as locked.
+step="wrong file"
+refused() {
+	[ "$(shadow)" = "$H2" ] || fail "$step: not set before"
+	gives 1 changed
+	[ "$(shadow)" = '*' ] || fail "$step: $(shadow)"
+}
+good() { rm -rf "$S/root-password"; password_file "$H2"; gives 0 changed; }
+tail_=${H2#??????????????????}
+for text in "" " $H2" "$H2 " "$H2:0:0" "$H2$(printf '\r')" "x$H2" "\$6\$$tail_" "\$5\$rounds=100000$tail_" "$(echo "$H2" | sed 's/100000/99999/')" \
+	"$(echo "$H2" | sed 's/100000/1000000/')" "$(echo "$H2" | sed 's/100000/010000/')" "${H2%?}" "${H2}a" "$P2" '*' '!!' 'x' "$H2
+$H2" "$H2
+root::0:::::" "$(echo "$H2" | sed 's/SaltFor/Salt:or/')" "$(head -c 5000 /dev/zero | tr '\0' a)"; do
+	step="wrong file: $(echo "$text" | head -c 60)"
+	good
+	password_file "$text"
+	refused
+done
+step="without an end of the line"; good; printf '%s' "$H2" > "$S/root-password"; refused
+step="a zero byte"; good; printf '%s\000\n' "$H2" > "$S/root-password"; refused
+step="mode 644"; good; chmod 644 "$S/root-password"; refused
+step="a link"; good; mv "$S/root-password" "$S/other"; ln -s other "$S/root-password"; refused
+step="a link to nothing"; good; ln -sf nothing "$S/root-password"; refused
+step="a folder"; good; rm "$S/root-password"; mkdir "$S/root-password"; refused
+no_ with_password "$P2"
+yes_ with_key
+step="missing"
+good
+rm "$S/root-password"
+gives 0 changed
+[ "$(shadow)" = '*' ] || fail "$step"
+echo "ok: a file that is wrong, damaged, missing, a link or readable by others locks root's password; the key stays"
+
+step="no shadow file"
+good
+mv "$r/usr/share/gluur/shadow" "$work/shadow"
+password_file "$H3"
+gives 1 changed
+[ ! -e "$r/run/gluur-shadow" ] || fail "$step: the old one stays"
+no_ with_password "$P2"
+no_ with_password "$P3"
+yes_ with_key
+mv "$work/shadow" "$r/usr/share/gluur/shadow"
+gives 0 changed
+yes_ with_password "$P3" # with the most rounds
+
+step="two at once"
+for round in 1 2 3 4 5; do
+	for i in 1 2 3; do
+		password_file "$(eval "echo \$H$i")"
+		changed & eval "p$i=$!"
+	done
+	# shellcheck disable=SC2154
+	wait "$p1" && wait "$p2" && wait "$p3" || fail "$step: $round"
+	[ "$(shadow)" = "$H3" ] || fail "$step: not the last one"
+done
+wish off; changed & p1=$!
+wish on; changed & p2=$!
+wait "$p1" && wait "$p2" && sshd_of_root || fail "$step: on and off"
+[ "$(pgrep -x sshd | wc -l)" = 1 ] || fail "$step: $(pgrep -x sshd | wc -l) times sshd"
+echo "ok: without a shadow file no password works; several changes at once end with the last one"
+
+step="off"
+open_session
+wish off
+gives 0 changed
+ends
+! sshd_of_root || fail "$step: sshd runs"
+no_ with_key
+step="the next start, off"
+again() { # the device starts again
+	pkill -x sshd || :
+	pkill -x sshd-session || :
+	sleep 0.5
+	rm -rf "$r"/run/gluur*
+	pkill -f 'system-apply serve' || : # with a new /run; "serve" starts it again
+	gives 0 apply
+}
+again
+! sshd_of_root && [ "$(shadow)" = "$H3" ] || fail "$step"
+step="the next start, on"
+wish on
+again
+yes_ with_password "$P3"
+yes_ with_key
+in_root /usr/lib/gluur/ssh restart
+yes_ with_password "$P3"
+echo "ok: off ends open sessions; the choice and the password stay after a restart"
+
+step="for one time"
+rm "$S/ssh"
+rm -f "$r/run/gluur-system/once"
+gives 0 changed
+! sshd_of_root || fail "$step: on without a wish"
+: > "$r/boot/start_ssh_once"
+in_root /usr/lib/gluur/ssh start
+[ ! -e "$r/boot/start_ssh_once" ] && sshd_of_root || fail "$step: not on"
+password_file "$H1"
+gives 0 changed
+sshd_of_root || fail "$step: a new password turns it off"
+yes_ with_password "$P1"
+wish off
+gives 0 changed
+! sshd_of_root || fail "$step: off"
+
+step="the server has other mounts"
+wish on
+unshare -m chroot "$r" /usr/bin/env -i LD_PRELOAD=/alone.so /usr/lib/gluur/system-changed || fail "$step"
+[ "$(readlink "/proc/$(pgrep -x sshd)/ns/mnt")" = "$(readlink /proc/self/ns/mnt)" ] || fail "$step: sshd has them too"
+echo "ok: start_ssh_once; sshd does not get the mounts of the server"
+
+# From one address now
+step="penalties"
+from_one() {
+	printf '%s\n' "$1" > "$work/password"
+	SSH_ASKPASS=$work/askpass SSH_ASKPASS_REQUIRE=force timeout 30 ssh -F /dev/null -b "$2" -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 root@127.0.0.1 echo in 2> "$work/ssh-said"
+}
+i=0
+while from_one wrong 127.9.0.1 || grep -q 'Permission denied' "$work/ssh-said"; do
+	i=$((i + 1))
+	[ $i -lt 10 ] || fail "$step: 10 wrong passwords and no penalty"
+done
+[ -z "$(from_one "$P1" 127.9.0.1)" ] || fail "$step: the right password works at once"
+yes_ from_one "$P1" 127.9.0.2
+begin=$(date +%s)
+until [ "$(from_one "$P1" 127.9.0.1)" = in ]; do
+	[ $(($(date +%s) - begin)) -lt 120 ] || fail "$step: for ever"
+	sleep 2
+done
+echo "ok: after $i wrong passwords an address has to wait, here $(($(date +%s) - begin)) s, and others do not"
+
+# Not even as an argument of a program, which every user can read.
+step="secrets"
+password_file "$H2"
+in_root strace -f -qq -s 4096 -e trace=execve -o /trace /usr/lib/gluur/system-apply now > /dev/null 2>&1 || fail "$step: strace"
+[ "$(shadow)" = "$H2" ] && grep -q flock "$r/trace" || fail "$step: no trace"
+for secret in SaltForTest "horse" "$P2" "$P3"; do
+	! grep -qF "$secret" "$r/trace" || fail "$step: as an argument"
+	! logs | grep -qF "$secret" || fail "$step: in the log: $(logs | grep -F "$secret" | cut -c 1-80)"
+done
+for line in "root: no password" "root: has the password" "SSH: on" "SSH: off" "Accepted password for root" "Failed password for root"; do
+	logs | grep -q "$line" || fail "the log does not say: $line"
+done
+echo "ok: the log says what changed, and has no password and no hash"

@@ -22,12 +22,12 @@ done
 tar -xzOf "$work/a.tar.gz" ./etc/conf.d/gluur | grep -qx 'gluur_usb_id=' || fail "a USB number"
 tar -tvzf "$work/a.tar.gz" ./etc/resolv.conf | grep -q ' -> /run/gluur-net/resolv.conf$' || fail "link /etc/resolv.conf"
 ! grep -E '\.ko$|fw_vcodec/.|ssh_host_|authorized_keys|wifi\.|kvm/pwd' "$work/list" || fail "should not be there"
-tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
+tar -xzOf "$work/a.tar.gz" ./usr/share/gluur/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
 [ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
 
 tar -tvzf "$work/a.tar.gz" | grep -qE '^drwxrwxrwt .* \./tmp/$' || fail "mode of /tmp"
 # The system is read-only: what changes is somewhere else.
-for link in "var/tmp -> ../tmp" "etc/kvm -> ../var/lib/gluur/board" "etc/hosts -> ../run/gluur-hosts" "var/run -> ../run"; do
+for link in "var/tmp -> ../tmp" "etc/kvm -> ../var/lib/gluur/board" "etc/hosts -> ../run/gluur-hosts" "var/run -> ../run" "etc/shadow -> ../run/gluur-shadow"; do
 	tar -tvzf "$work/a.tar.gz" | grep -qF " ./$link" || fail "link $link"
 done
 [ "$(grep -c '^\./var/lib/gluur/' "$work/list")" = 1 ] || fail "something in /var/lib/gluur"
@@ -36,7 +36,7 @@ for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106 look:
 	name=gluur-${role%:*} id=${role#*:}
 	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"
 	tar -xzOf "$work/a.tar.gz" ./etc/group | grep -qx "$name:x:$id:" || fail "group $name"
-	tar -xzOf "$work/a.tar.gz" ./etc/shadow | grep -q "^$name:!:" || fail "$name is not locked"
+	tar -xzOf "$work/a.tar.gz" ./usr/share/gluur/shadow | grep -q "^$name:!:" || fail "$name is not locked"
 done
 
 v=$work/vendor

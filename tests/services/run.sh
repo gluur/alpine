@@ -825,7 +825,7 @@ in_machine sh /ssh.sh > "$work/b" 2>&1 || :
 cat > "$work/a" <<-'EOF'
 	SSH does not start
 	no key 0
-	There is no key for SSH
+	There is no key and no password for SSH
 	SSH does not start
 	on without a key 0
 	SSH does not start

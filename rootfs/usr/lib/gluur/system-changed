@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The server runs this after a change of "ssh" or "root-password" in
+# /var/lib/gluur/state/system. It ends within 30 seconds, with 0 if what the
+# files say is in force now. "system-apply serve" does the work.
+. /usr/lib/gluur/common.sh
+# shellcheck source=rootfs/usr/lib/gluur/login.sh
+. /usr/lib/gluur/login.sh
+umask 077
+[ $# = 0 ] || { echo "usage: $0" >&2; exit 2; }
+
+uptime() { read -r up _ < /proc/uptime; echo "$up"; }
+begin=$(uptime)
+# Waits a moment, or ends with this text when there is no time left.
+wait_or() {
+	up=$(uptime)
+	[ $((${up%.*} - ${begin%.*})) -lt 27 ] || { echo "$1" >&2; exit 1; }
+	sleep 0.1
+}
+
+# At the end of the start of the system it is not there yet.
+while [ ! -p $SYSTEM/ask ]; do wait_or "system-apply does not run"; done
+# If it runs twice, the second waits.
+exec 7> $SYSTEM/ask-lock
+while ! flock -n 7; do wait_or "the change before this one does not end"; done
+id=$$-$begin
+# Open for both, so that it does not wait for a reader.
+exec 8<> $SYSTEM/ask
+echo "$id" >&8
+while :; do
+	if read -r whose status 2> /dev/null < $SYSTEM/answer && [ "$whose" = "$id" ]; then
+		exit "$status"
+	fi
+	wait_or "no answer from system-apply"
+done

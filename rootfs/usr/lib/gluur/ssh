@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # SSH. The file "ssh" in the state folder says "on" or "off"; it comes from the
 # configuration partition. Without it SSH is on if the image has keys, and off
-# otherwise. /boot/start_ssh_once starts it for one boot. Only keys are accepted,
-# whatever a file says.
+# otherwise. /boot/start_ssh_once starts it for one boot. Keys are accepted, and
+# the password of root if there is one; see "sshd_rules" in login.sh.
 . /usr/lib/gluur/common.sh
+# shellcheck source=rootfs/usr/lib/gluur/login.sh
+. /usr/lib/gluur/login.sh
 umask 077
 gluur_state=/var/lib/gluur/state
 # shellcheck disable=SC1091
@@ -25,8 +27,8 @@ wanted() {
 	if [ ! -e "$WISH" ] && [ ! -L "$WISH" ]; then
 		count_keys "/boot/authorized_keys" > /dev/null
 	elif [ -f "$WISH" ] && [ ! -L "$WISH" ] && [ "$(cat "$WISH")" = on ]; then
-		count_keys "$DIR/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || {
-			echo "There is no key for SSH"
+		count_keys "$DIR/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || root_has_password || {
+			echo "There is no key and no password for SSH"
 			return 1
 		}
 	else
@@ -36,18 +38,21 @@ wanted() {
 
 start() {
 	if ! wanted; then
-		if [ ! -e "/boot/start_ssh_once" ]; then
+		if [ -e "/boot/start_ssh_once" ]; then
+			# Once: then the file goes. /boot is read-only otherwise.
+			mount -o remount,rw /boot
+			rm -f "/boot/start_ssh_once"
+			sync
+			mount -o remount,ro /boot
+			: > "$ONCE"
+		elif [ ! -e "$ONCE" ]; then
 			echo "SSH does not start"
 			return 0
 		fi
-		# Once: then the file goes. /boot is read-only otherwise.
-		mount -o remount,rw /boot
-		rm -f "/boot/start_ssh_once"
-		sync
-		mount -o remount,ro /boot
 	fi
 	import_keys
-	for type in ed25519 ecdsa rsa; do
+	# No RSA: making that key can take longer than the web page waits.
+	for type in ed25519 ecdsa; do
 		key=$DIR/ssh_host_${type}_key
 		# After a power cut one of the two files may be empty.
 		ssh-keygen -y -P '' -f "$key" > /dev/null 2>&1 || {
@@ -61,8 +66,10 @@ start() {
 	[ ! -s /boot/sshd_config ] || set -- -f /boot/sshd_config
 	# Sessions get this too, and so does every service that somebody restarts there.
 	umask 022
-	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" -h "$DIR/ssh_host_rsa_key" \
-		-o AuthorizedKeysFile="$DIR/authorized_keys" -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+	sshd_rules > "$RULES"
+	# shellcheck disable=SC2046 # options without spaces
+	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" \
+		-o AuthorizedKeysFile="$DIR/authorized_keys" $(sshd_rules)
 }
 
 # Open sessions are processes of another name and stay.
@@ -70,14 +77,18 @@ stop() { killall sshd 2> /dev/null || :; }
 
 case "${1:-}" in
 start) start ;;
-stop) stop ;;
+stop)
+	rm -f "$ONCE"
+	stop
+	;;
 restart | reload)
 	stop
 	sleep 1
 	start
 	;;
+wanted) wanted > /dev/null ;;
 *)
-	echo "usage: $0 start|stop|restart" >&2
+	echo "usage: $0 start|stop|restart|wanted" >&2
 	exit 1
 	;;
 esac

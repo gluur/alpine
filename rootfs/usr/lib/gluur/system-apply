@@ -1,0 +1,158 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# Root's password and SSH, as the files "root-password" and "ssh" in the state
+# folder say. The server writes them, or the import from the configuration
+# partition. They are checked here again.
+#
+# system-apply start   at the start of the system
+# system-apply now     after a change
+# system-apply serve   waits for "system-changed" and then does "now". init runs
+#                      it. What the server starts sees other mounts, and has to end with it.
+. /usr/lib/gluur/common.sh
+# shellcheck source=rootfs/usr/lib/gluur/login.sh
+. /usr/lib/gluur/login.sh
+umask 077
+gluur_state=/var/lib/gluur/state
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+FROM=$gluur_state/system
+LOCKED=/usr/share/gluur/shadow
+
+# Never with a value.
+say() {
+	echo "$*"
+	logger -t gluur "$*" 2> /dev/null || :
+}
+
+# The hash in the file, or "*", with which no password works and keys still do.
+wanted_hash() {
+	hash='*' valid=yes
+	file=$FROM/root-password
+	[ -e "$file" ] || [ -L "$file" ] || return 0
+	if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c '%u %a' "$file")" = "0 600" ] &&
+		size=$(stat -c %s "$file") && [ "$size" -le 200 ]; then
+		IFS= read -r line < "$file" || line=
+		# The size shows bytes that "read" leaves out, and more lines.
+		if [ $((${#line} + 1)) = "$size" ]; then
+			[ "$line" != '!' ] || return 0
+			! is_hash "$line" || { hash=$line; return 0; }
+		fi
+	fi
+	say "root: the file with the password is not valid, so root has none"
+	valid=no
+}
+
+make_shadow() {
+	found=no
+	while IFS= read -r line; do
+		case "$line" in
+		root:*)
+			line=${line#root:}
+			line="root:$hash:${line#*:}"
+			found=yes
+			;;
+		esac
+		printf '%s\n' "$line" || return 1
+	done < $LOCKED > $SHADOW.new
+	[ $found = yes ] && chown 0:42 $SHADOW.new && chmod 640 $SHADOW.new && mv $SHADOW.new $SHADOW
+}
+
+# Sets "ended" if a password that was valid is not any more.
+set_password() {
+	ended=no old='*'
+	if [ -f $SHADOW ]; then
+		while IFS=: read -r name field _; do
+			[ "$name" != root ] || old=$field
+		done < $SHADOW
+	fi
+	wanted_hash
+	if [ -f $SHADOW ] && [ "$old" = "$hash" ]; then
+		[ $valid = yes ]
+		return
+	fi
+	if ! make_shadow; then
+		# Without the file no password works for any account.
+		rm -f $SHADOW $SHADOW.new
+		say "root: the password could not be set, so there is none"
+		[ "$old" = '*' ] || ended=yes
+		return 1
+	fi
+	if [ "$hash" = '*' ]; then say "root: no password"; else say "root: has the password of the first administrator"; fi
+	[ "$old" = '*' ] || ended=yes
+	[ $valid = yes ]
+}
+
+end_sessions() {
+	pkill -x sshd-session
+	pkill -x sshd-auth
+	:
+}
+
+# Puts sshd in the state that the files want.
+set_ssh() {
+	running=no
+	! pidof sshd > /dev/null || running=yes
+	if /usr/lib/gluur/ssh wanted; then
+		if [ $running = no ]; then
+			/usr/lib/gluur/ssh start || return 1
+			say "SSH: on"
+		elif [ "$(sshd_rules)" != "$(cat $RULES 2> /dev/null)" ]; then
+			/usr/lib/gluur/ssh restart || return 1
+		fi
+		pidof sshd > /dev/null
+		return
+	fi
+	# Somebody started it for this time only, and nobody has said "off".
+	if [ $running = yes ] && [ -e $ONCE ] && [ ! -e "$FROM/ssh" ]; then
+		return 0
+	fi
+	/usr/lib/gluur/ssh stop
+	ended=yes
+	[ $running = no ] || say "SSH: off"
+	if [ "$(cat "$FROM/ssh" 2> /dev/null)" = on ]; then
+		say "SSH: off, because root has no key and no password"
+		# After "locked" that is what was asked for, after "on" it is not.
+		[ "$old" != "$hash" ]
+	fi
+}
+
+one_at_a_time() {
+	exec 9> $SYSTEM/lock
+	tries=0
+	while ! flock -n 9; do
+		tries=$((tries + 1))
+		[ $tries -le 200 ] || return 1
+		sleep 0.1
+	done
+}
+
+case "${1:-}" in
+start)
+	one_at_a_time || exit 1
+	status=0
+	set_password || status=1
+	/usr/lib/gluur/ssh start 9>&- || status=1
+	exit $status
+	;;
+now)
+	one_at_a_time || exit 1
+	status=0
+	set_password || status=1
+	set_ssh 9>&- || status=1
+	[ $ended = no ] || end_sessions
+	exit $status
+	;;
+serve)
+	[ -p $SYSTEM/ask ] || { rm -f $SYSTEM/ask; mkfifo $SYSTEM/ask; }
+	# Open for both, so that it stays open.
+	exec 8<> $SYSTEM/ask
+	while read -r id <&8; do
+		timeout -k 2 22 "$0" now < /dev/null > /dev/null 2>&1 8>&-
+		echo "$id $?" > $SYSTEM/answer.new && mv $SYSTEM/answer.new $SYSTEM/answer
+	done
+	;;
+*)
+	echo "usage: $0 start|now|serve" >&2
+	exit 2
+	;;
+esac

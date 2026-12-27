@@ -20,6 +20,10 @@ gluur_board=
 # More options for "gluur run", separated by spaces
 gluur_options=
 
+# Where the server says whether SSH is on, and what root's password is. Empty: the
+# page shows nothing about SSH, and root's password stays as it is.
+gluur_system=/var/lib/gluur/state/system
+
 # The program that reads the configuration partition ("gluur import-config"), and
 # the folder of its state. Without the program the files there are left alone.
 gluur_program=/usr/bin/gluur

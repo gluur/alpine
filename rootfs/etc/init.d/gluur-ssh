@@ -1,6 +1,6 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: BSD-3-Clause
-description="SSH, if it is switched on"
+description="The password of root, and SSH if it is switched on"
 
 depend() {
 	need gluur-fs
@@ -9,7 +9,7 @@ depend() {
 
 start() {
 	ebegin "Starting SSH"
-	/usr/lib/gluur/ssh start
+	/usr/lib/gluur/system-apply start
 	eend $?
 }
 

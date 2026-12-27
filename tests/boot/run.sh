@@ -34,6 +34,7 @@ for name in swclock ntpd; do
 done
 sed -i '/^command_user\|^start_stop_daemon_args\|^capabilities/d' "$r/etc/init.d/syslog" "$r/etc/init.d/klogd"
 sed -i 's/^avahi:x:86:86:/avahi:x:0:0:/; s/^avahi:x:86:/avahi:x:0:/' "$r/etc/passwd" "$r/etc/group"
+sed -i 's/chown 0:42/chown 0:0/' "$r/usr/lib/gluur/system-apply" # there is only one group
 sed -i 's/avahi -f/avahi --no-drop-root --no-chroot -f/' "$r/usr/lib/gluur/mdns"
 
 # A module that does not load, an unknown chip number, a board that is not

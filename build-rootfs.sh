@@ -101,7 +101,7 @@ account gluur-drive 8104 "Gluur drive"
 account gluur-net 8105 "Gluur network"
 account gluur-screen 8106 "Gluur screen"
 account gluur-look 8107 "Gluur look"
-grep -q '^root:[*!]' "$root/etc/shadow" || die "root is not locked"
+grep -q '^root:\*:' "$root/etc/shadow" || die "root is not locked"
 
 cp -R "$top/rootfs/." "$root/"
 chmod 755 "$root"/etc/init.d/gluur* "$root"/usr/lib/gluur/*
@@ -127,6 +127,9 @@ install -m 755 "$top/out/firewall" "$root/sbin/gluur-firewall"
 # mounted on /var/lib/gluur.
 ln -s ../var/lib/gluur/board "$root/etc/kvm"
 ln -sf ../run/gluur-hosts "$root/etc/hosts"
+# "system-apply" makes this file at each start, from the one with all accounts locked.
+mv "$root/etc/shadow" "$root/usr/share/gluur/shadow"
+ln -s ../run/gluur-shadow "$root/etc/shadow"
 rmdir "$root/var/tmp"
 ln -s ../tmp "$root/var/tmp"
 
