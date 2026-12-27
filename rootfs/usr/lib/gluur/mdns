@@ -83,7 +83,7 @@ show() {
 	if [ -z "$name" ] || [ "$addresses" = ' ' ]; then
 		rm -f $NAME
 	elif [ "$(first_line $NAME)" != "$name" ]; then
-		put "$name" $NAME.new && mv $NAME.new $NAME
+		put "$name" $NAME.new && chmod 644 $NAME.new && mv $NAME.new $NAME
 	fi
 }
 

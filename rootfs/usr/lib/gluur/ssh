@@ -58,6 +58,8 @@ start() {
 	! pidof sshd > /dev/null || return 0
 	set --
 	[ ! -s /boot/sshd_config ] || set -- -f /boot/sshd_config
+	# Sessions get this too, and so does every service that somebody restarts there.
+	umask 022
 	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" -h "$DIR/ssh_host_rsa_key" \
 		-o AuthorizedKeysFile="$DIR/authorized_keys" -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
 }
