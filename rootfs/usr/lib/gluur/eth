@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # Ethernet without the server; see net-guard. /boot/eth.nodhcp holds lines "ADDRESS[/BITS] [GATEWAY]";
 # the first address that nobody else uses is taken. Without the file: DHCP.
 . /usr/lib/gluur/common.sh

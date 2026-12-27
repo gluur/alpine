@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: BSD-3-Clause
 // Stands in for the server: notes in /order that it was started and stopped.
 #include <signal.h>
 #include <stdio.h>

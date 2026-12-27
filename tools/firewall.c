@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: BSD-3-Clause
 // gluur-firewall UID: this user may only send to UDP port 53 and TCP port 443, over IPv4 and IPv6. Everybody else is left alone.
 //
 // It gives the kernel one table of nftables, all or nothing. Alpine's nft would need four more packages. The same as nft would say it:

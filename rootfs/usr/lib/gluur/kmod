@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # Loads the vendor's kernel modules, in the vendor's order (S00kmod, S25wifimod).
 . /usr/lib/gluur/common.sh
 failed=0

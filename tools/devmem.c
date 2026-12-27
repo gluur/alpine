@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: BSD-3-Clause
 // devmem ADDRESS [WIDTH [VALUE]], as in BusyBox. Alpine's BusyBox is built
 // without it, and the board setup needs it for the pin registers.
 #include <errno.h>

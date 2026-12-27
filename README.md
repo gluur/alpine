@@ -311,5 +311,21 @@ The `image` repository makes one. What it relies on:
 They run on x86-64 with stand-ins for the hardware. The riscv64 system is
 started in QEMU by the tests in `images/nanokvm/tests` of the `image` repository.
 
-License: GPL-3.0, see `LICENSE`. `board` and `kmod` follow scripts of NanoKVM by
-Sipeed, also GPL-3.0; the originals are in `tests/services/upstream`.
+## License
+
+BSD-3-Clause, see `LICENSE`. These files are GPL-3.0-only, see
+`LICENSE-GPL-3.0`:
+
+| File | What it follows |
+| --- | --- |
+| `rootfs/usr/lib/gluur/board` | `S15kvmhwd` of [NanoKVM by Sipeed](https://github.com/sipeed/NanoKVM) |
+| `rootfs/usr/lib/gluur/kmod` | `S00kmod` |
+| `rootfs/usr/lib/gluur/eth` | `S30eth` |
+| `rootfs/usr/lib/gluur/identity` | The way to make a MAC address in `S03usbdev` |
+| `rootfs/usr/lib/gluur/ssh` | `S50sshd` |
+| `rootfs/usr/lib/gluur/fs` | `S01fs` |
+| `rootfs/usr/lib/gluur/mdns` | `S50avahi-daemon` |
+| `rootfs/usr/lib/gluur/udhcpc.script` | The script for `udhcpc` in Alpine Linux |
+| `tests/services/upstream/` | The originals of `S00kmod` and `S15kvmhwd` |
+
+The packages of Alpine Linux in the archive have licenses of their own.

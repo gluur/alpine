@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # Finds the board type and sets up its pins (S15kvmhwd Rev2.5). The registers,
 # GPIOs and bus addresses, and their order, are upstream's; HARDWARE.md lists
 # them. Two findings are kept in /etc/kvm, a link to the state partition: hw (alpha, beta or pcie) and

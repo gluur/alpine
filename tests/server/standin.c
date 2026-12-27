@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: BSD-3-Clause
 // Stands in for the server, only in tests: "gluur run" starts the roles
 // web and net, which end when it is gone. What it does is in the file /mode:
 //   ends      ends at once

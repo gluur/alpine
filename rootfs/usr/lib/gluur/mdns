@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # The name of the device on the local network: gluur.local, so that the owner
 # finds it without a display. If another device has that name already, avahi
 # takes gluur-2.local, and so on. The first name that the device gets is stored,

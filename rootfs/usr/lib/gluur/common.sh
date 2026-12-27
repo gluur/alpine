@@ -14,14 +14,6 @@ first_line() {
 	tr -d '\r' < "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e q
 }
 
-# Four hexadecimal digits that stay the same for this board, from the chip's
-# number. Upstream derives the MAC address from the same digits. Empty if the
-# number cannot be read.
-uid_hash() {
-	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
-	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
-}
-
 is_mac() {
 	printf '%s\n' "$1" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
 }

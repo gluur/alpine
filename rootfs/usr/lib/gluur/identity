@@ -1,6 +1,16 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 # The hostname and the fixed MAC address of eth0, both from the chip's number.
 . /usr/lib/gluur/common.sh
+
+# Four hexadecimal digits that stay the same for this board, from the chip's
+# number. Upstream derives the MAC address from the same digits. Empty if the
+# number cannot be read.
+uid_hash() {
+	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
+	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
+}
+
 hash=$(uid_hash)
 
 set_hostname() {
