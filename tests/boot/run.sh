@@ -48,7 +48,7 @@ cat > "$r/init.sh" <<-'EOF'
 	echo "== crashed"; rc-status --crashed
 	echo "== log"; logread | grep "hello from"
 	logread | grep avahi
-	/usr/sbin/avahi-daemon -c && echo "avahi runs as $(cat /run/gluur-mdns-name)"
+	/usr/sbin/avahi-daemon -c && echo "avahi runs, name: $(cat /run/gluur-name 2>&1)"
 	echo "== ps"; ps -o pid,args
 	echo "== resolv"; mkdir -p /run/gluur-net; echo "nameserver 192.0.2.1" > /etc/resolv.conf; ls -l /etc/resolv.conf; cat /run/gluur-net/resolv.conf
 	echo "restart" >> /order
@@ -95,7 +95,7 @@ once="stop gluur,start gluur,"
 sed '1,/^shutdown$/d' "$work/order" | grep -E '^(stop gluur|data)' | cut -d ' ' -f 1,2 | tr '\n' ',' | grep -q '^stop gluur,data stop,$' || fail "/data goes before the server"
 sed '1,/^shutdown$/d' "$work/order" | grep -q '^stop gluur signal=15' || fail "server not stopped by SIGTERM at shutdown"
 grep -q 'hello from gluur' "$work/log" || fail "the server's output is not in the log"
-grep -q '^avahi runs as gluur$' "$work/log" || fail "no avahi"
+grep -q '^avahi runs, name: .*No such file' "$work/log" || fail "no avahi, or a name without a network: $(grep '^avahi runs' "$work/log")"
 ! sed -n '/^== status/,/^== crashed/p' "$work/log" | sed -n '/boot$/,$p' | grep stopped || fail "services did not start"
 grep -q '^restart status 0' "$work/log" || fail "restart fails"
 grep -q 'resolv.conf -> /run/gluur-net/resolv.conf' "$work/log" && grep -qx 'nameserver 192.0.2.1' "$work/log" || fail "resolv.conf"

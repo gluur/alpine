@@ -418,6 +418,7 @@ cat > "$r/names.sh" <<-'EOF'
 	say "Registering new address record for fe80::1 on eth0.*."; now "a second address"
 	say "Withdrawing address record for 192.0.2.7 on eth0."; now "one left"
 	say "Withdrawing address record for fe80::1 on eth0."; now "no address"
+	say "Registering new address record for 127.0.0.1 on lo.IPv4."; now "only loopback"
 	say "Registering new address record for 192.0.2.70 on eth0.IPv4."; now "address again"
 	say "Host name conflict, retrying with gluur-7"; now conflict
 	say "Server startup complete. Host name is gluur-7.local. Local service cookie is 2."; now "another name"
@@ -432,6 +433,7 @@ cat > "$work/a" <<-'EOF'
 	a second address: gluur.local
 	one left: gluur.local
 	no address: none
+	only loopback: none
 	address again: gluur.local
 	conflict: none
 	another name: gluur-7.local

@@ -60,6 +60,7 @@ listen() {
 			name=${line#*Host name is }
 			name=${name%%.local*}.local
 			;;
+		*"address record for "*" on lo."*) ;; # avahi takes it when there is no other
 		*"Registering new address record for "*)
 			line_address=${line#*address record for }
 			addresses="$addresses${line_address%% *} "
