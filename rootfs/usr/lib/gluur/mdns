@@ -37,7 +37,10 @@ wanted() {
 }
 
 settings() { # name
-	# Who asks for the IPv6 address of a server without IPv6 waits in vain.
+	# Many programs ask for the IPv4 and the IPv6 address at once and wait up to
+	# 5 seconds for both. avahi cannot say that there is no IPv6 address, so it
+	# gives the one that the device has. Without IPv6 in the server a connection
+	# to it is refused at once, and the program takes the IPv4 address.
 	four=no
 	case "$gluur_listen" in "["*) ;; *) four=yes ;; esac
 	awk -v name="$1" -v four=$four '
@@ -45,7 +48,7 @@ settings() { # name
 		/^#?(host-name|use-ipv6|publish-aaaa-on-ipv4)=/ && (four == "yes" || /host-name/) { next }
 		{ print }
 		$0 == "[server]" { print "host-name=" name; if (four == "yes") print "use-ipv6=no" }
-		$0 == "[publish]" && four == "yes" { print "publish-aaaa-on-ipv4=no" }' $SETTINGS > $CONF
+		$0 == "[publish]" && four == "yes" { print "publish-aaaa-on-ipv4=yes" }' $SETTINGS > $CONF
 }
 
 # What avahi says goes to the system log. The name goes to $NAME, as long as it
@@ -54,6 +57,7 @@ settings() { # name
 # this loop.
 listen() {
 	name='' addresses=' '
+	four=$(grep -cx use-ipv6=no $CONF)
 	while read -r line; do
 		case "$line" in
 		*"Host name conflict"*) name='' ;;
@@ -64,7 +68,10 @@ listen() {
 		*"address record for "*" on lo."*) ;; # avahi takes it when there is no other
 		*"Registering new address record for "*)
 			line_address=${line#*address record for }
-			addresses="$addresses${line_address%% *} "
+			case "$four${line_address%% *}" in
+			1*:*) ;; # the server is not there
+			*) addresses="$addresses${line_address%% *} " ;;
+			esac
 			;;
 		*"Withdrawing address record for "*)
 			line_address=${line#*address record for }

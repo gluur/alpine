@@ -145,6 +145,23 @@ for case in "0xc8a1 0x0082 aic_fw_path|" "0xc8a1 0xc08d aic_fw_path|aic8800DC" "
 	[ -z "$want" ] || want=", \"aic_fw_path=/lib/firmware/aic8800_sdio/$want\""
 	grep -qxF "run \"insmod\", \"/mnt/system/ko/aic8800_bsp.ko\"$want" "$work/b" && [ "$(wc -l < "$work/b")" = 4 ] || fail "aic_fw_path: $case: $(cat "$work/b" "$work/log")"
 done
+# The kernel of the board looks for a chip only when it is asked. Without one no driver is loaded.
+for chip in yes no; do
+	new_root insmod sleep
+	mkdir -p "$r/sys/bus/sdio/devices" "$r/sys/module" "$r/sys/class/mmc_host/mmc0" "$r/sys/class/mmc_host/mmc1"
+	: > "$r/sys/class/mmc_host/mmc1/rescan"
+	[ $chip = no ] || mkdir "$r/sys/bus/sdio/devices/mmc1:0001:1"
+	status=0
+	in_root /usr/lib/gluur/kmod wifi > /dev/null 2>&1 || status=$?
+	[ "$(cat "$r/sys/class/mmc_host/mmc1/rescan")" = 1 ] || fail "nobody asks the bus for a Wi-Fi chip"
+	trace /usr/lib/gluur/kmod wifi > "$work/b"
+	loads=$(grep -c '"insmod"' "$work/b" || :)
+	case $chip in
+	yes) [ "$loads" -gt 0 ] && [ $status != 3 ] || fail "a Wi-Fi chip, but no driver" ;;
+	no) [ "$loads" = 0 ] && [ $status = 3 ] || fail "Wi-Fi drivers without a chip: $status $(cat "$work/b")" ;;
+	esac
+done
+echo "ok: without a Wi-Fi chip no Wi-Fi driver is loaded"
 echo "ok: aic8800_bsp gets the folder with the firmware of the AIC8800DC and AIC8800D80X2, if it has the parameter"
 echo "ok: soph_mipi_rx gets lt_int=1 only if it has the parameter; modules of the running kernel come first"
 
@@ -446,7 +463,7 @@ mdns 4
 [ "$asked" = "asked for own-name" ] && [ ! -e "$stored" ] || fail "mdns: name of the owner: $asked"
 rm "$r/boot/hostname"
 grep -qx 'enable-dbus=no' "$r/conf" || fail "mdns: D-Bus"
-[ "$(grep -cxE 'use-ipv6=no|publish-aaaa-on-ipv4=no' "$r/conf")" = 2 ] && [ "$(grep -c '^use-ipv6=' "$r/conf")" = 1 ] || fail "mdns: IPv4 only"
+[ "$(grep -cxE 'use-ipv6=no|publish-aaaa-on-ipv4=yes' "$r/conf")" = 2 ] && [ "$(grep -c '^use-ipv6=' "$r/conf")" = 1 ] || fail "mdns: IPv4 only"
 sed -i 's/^gluur_listen=.*/gluur_listen=[::]:443/' "$r/etc/conf.d/gluur"
 mdns 1
 grep -qx 'use-ipv6=yes' "$r/conf" || fail "mdns: IPv6"
@@ -473,7 +490,7 @@ in_root_proc sh /names.sh > "$work/b" 2> "$work/log" || :
 cat > "$work/a" <<-'EOF'
 	start: gluur.local
 	a second address: gluur.local
-	one left: gluur.local
+	one left: none
 	no address: none
 	only loopback: none
 	address again: gluur.local
