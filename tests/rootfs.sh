@@ -14,17 +14,19 @@ build "$work/b.tar.gz" || fail "$(cat "$work/log")"
 cmp "$work/a.tar.gz" "$work/b.tar.gz" || fail "two builds differ"
 tar -tzf "$work/a.tar.gz" > "$work/list"
 for f in sbin/init bin/bbsuid sbin/openrc usr/sbin/sshd usr/sbin/i2cdetect sbin/mke2fs usr/sbin/parted \
-	usr/sbin/iptables usr/sbin/udhcpd sbin/devmem kvmapp/kvm_system/kvm_system etc/init.d/gluur \
-	etc/init.d/S03usbdev kvmapp/system/init.d/S98tailscaled usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
+	usr/sbin/avahi-daemon sbin/wpa_supplicant sbin/devmem etc/init.d/gluur etc/init.d/gluur-mdns usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
 	has "$f"
 done
+! grep -E '^\./kvmapp|/init\.d/S[0-9]|NanoKVM' "$work/list" || fail "a part of the stock system"
+tar -xzOf "$work/a.tar.gz" ./etc/conf.d/gluur | grep -qx 'gluur_usb_id=' || fail "a USB number"
+tar -tvzf "$work/a.tar.gz" ./etc/resolv.conf | grep -q ' -> /run/gluur-net/resolv.conf$' || fail "link /etc/resolv.conf"
 ! grep -E '\.ko$|fw_vcodec/.|ssh_host_|authorized_keys|wifi\.|kvm/pwd' "$work/list" || fail "should not be there"
 tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
 [ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
 
 [ "$(tar -tvzf "$work/a.tar.gz" | grep -cE '^drwxrwxrwt .* \./(var/)?tmp/$')" = 2 ] || fail "mode of /tmp and /var/tmp"
 
-for role in web:8101 video:8102 input:8103 drive:8104 net:8105; do
+for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106; do
 	name=gluur-${role%:*} id=${role#*:}
 	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"
 	tar -xzOf "$work/a.tar.gz" ./etc/group | grep -qx "$name:x:$id:" || fail "group $name"
@@ -32,19 +34,15 @@ for role in web:8101 video:8102 input:8103 drive:8104 net:8105; do
 done
 
 v=$work/vendor
-mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x" "$work/server/web"
+mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x"
 ! build --vendor "$v" "$work/c.tar.gz" || fail "empty vendor directory accepted"
 for f in ko/soph_vc_driver.ko ko/3rd/a.ko modules/5.10.0-test/extra/b.ko fw_vcodec/coda980.bin fw_vcodec/monet.bin firmware/x/y; do
 	echo x > "$v/$f"
 done
-echo x > "$work/server/NanoKVM-Server"
-chmod 755 "$work/server/NanoKVM-Server"
-echo x > "$work/server/web/index.html"
-build --vendor "$v" --server "$work/server" "$work/c.tar.gz" || fail "$(cat "$work/log")"
+build --vendor "$v" "$work/c.tar.gz" || fail "$(cat "$work/log")"
 tar -tzf "$work/c.tar.gz" > "$work/list"
 for f in mnt/system/ko/soph_vc_driver.ko mnt/system/ko/3rd/a.ko lib/modules/5.10.0-test/extra/b.ko \
-	usr/share/fw_vcodec/coda980.bin usr/share/fw_vcodec/monet.bin lib/firmware/x/y kvmapp/server/NanoKVM-Server \
-	kvmapp/server/web/index.html; do
+	usr/share/fw_vcodec/coda980.bin usr/share/fw_vcodec/monet.bin lib/firmware/x/y; do
 	has "$f"
 done
 echo "ok: the archive is the same each time, holds what it should, and nothing secret"

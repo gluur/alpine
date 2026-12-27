@@ -4,7 +4,7 @@ description="The data partition on /data"
 depend() {
 	need gluur-fs
 	# Whatever happens here, network and SSH are there first.
-	after gluur-eth gluur-ssh gluur-usb
+	after gluur-eth gluur-ssh
 	before gluur
 }
 

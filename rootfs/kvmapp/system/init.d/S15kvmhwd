@@ -1,3 +1,0 @@
-#!/bin/sh
-# Called by kvm_system in the factory test.
-exec /usr/lib/gluur/board "$@"

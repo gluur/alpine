@@ -1,9 +1,8 @@
 #!/bin/sh
-# SSH (S50sshd). The file "ssh" in the state folder says "on" or "off"; the
-# configuration partition and the web page of the Go server write it. Without it
-# SSH is on if the image has keys, and off otherwise. /boot/start_ssh_once starts
-# it for one boot. Only keys are accepted, whatever a file says: root's password
-# is also that of the web page.
+# SSH. The file "ssh" in the state folder says "on" or "off"; it comes from the
+# configuration partition. Without it SSH is on if the image has keys, and off
+# otherwise. /boot/start_ssh_once starts it for one boot. Only keys are accepted,
+# whatever a file says.
 . /usr/lib/gluur/common.sh
 umask 077
 gluur_state=/var/lib/gluur/state
@@ -22,12 +21,6 @@ import_config() {
 	done
 }
 
-choose() { # on or off; stays until it is changed
-	[ -d "$gluur_state" ] || (umask 022 && mkdir -p "$gluur_state")
-	mkdir -p "${WISH%/*}"
-	put "$1" "$WISH.tmp" && sync && mv "$WISH.tmp" "$WISH" && sync
-}
-
 wanted() {
 	if [ ! -e "$WISH" ] && [ ! -L "$WISH" ]; then
 		count_keys "/boot/authorized_keys" > /dev/null
@@ -42,11 +35,7 @@ wanted() {
 }
 
 start() {
-	# The web page of the Go server shows whether this file is there.
-	if wanted; then
-		rm -f "/etc/kvm/ssh_stop"
-	else
-		[ -e "/etc/kvm/ssh_stop" ] || : > "/etc/kvm/ssh_stop"
+	if ! wanted; then
 		if [ ! -e "/boot/start_ssh_once" ]; then
 			echo "SSH does not start"
 			return 0
@@ -70,17 +59,8 @@ restart | reload)
 	sleep 1
 	start
 	;;
-permanent_on)
-	choose on
-	start
-	;;
-permanent_off)
-	choose off
-	: > "/etc/kvm/ssh_stop"
-	stop
-	;;
 *)
-	echo "usage: $0 start|stop|restart|permanent_on|permanent_off" >&2
+	echo "usage: $0 start|stop|restart" >&2
 	exit 1
 	;;
 esac

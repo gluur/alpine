@@ -10,6 +10,24 @@ load() { # name, parameters
 	insmod "$file" "$@" || { echo "cannot load $file" >&2; failed=$((failed + 1)); }
 }
 
+# The driver looks for its firmware in one folder, normally that of the AIC8801 and
+# AIC8800D80. Two other chips have a folder of their own. The numbers of the card
+# are those in the driver, aicsdio.c.
+aic8800() {
+	folder=
+	for card in /sys/bus/sdio/devices/*; do
+		[ -e "$card/device" ] || continue
+		case "$(cat "$card/vendor") $(cat "$card/device")" in
+		"0xc8a1 0xc08d") folder=aic8800DC ;;
+		"0xc8a1 0x2082") folder=aic8800D80X2 ;;
+		*) continue ;;
+		esac
+		folder=/lib/firmware/aic8800_sdio/$folder
+		[ -d "$folder" ] || { echo "no firmware for this Wi-Fi chip: $folder" >&2; folder=; }
+		return
+	done
+}
+
 case "${1:-}" in
 start)
 	load soph_sys
@@ -43,7 +61,12 @@ start)
 	;;
 wifi)
 	load cfg80211
-	load aic8800_bsp
+	aic8800
+	if [ -n "$folder" ] && module_has_parameter "$(module_file aic8800_bsp)" aic_fw_path; then
+		load aic8800_bsp aic_fw_path="$folder"
+	else
+		load aic8800_bsp
+	fi
 	load aic8800_fdrv
 	load 8733bs
 	;;

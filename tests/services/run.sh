@@ -17,7 +17,6 @@ trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 r=$work/root
 U=/upstream
-I=/kvmapp/system/init.d
 
 new_root() {
 	rm -rf "$r"
@@ -123,6 +122,27 @@ for case in "ko|mclk0|" "ko|lt_int|, \"lt_int=1\"" "tree|mclk0|" "tree|lt_int|, 
 		grep -q "\"/lib/modules/$release/kernel/net/wireless/cfg80211.ko\"" "$work/b" || fail "cfg80211 of the running kernel"
 	fi
 done
+# The numbers of the card: AIC8800D80, AIC8800DC, AIC8800D80X2
+for case in "0xc8a1 0x0082 aic_fw_path|" "0xc8a1 0xc08d aic_fw_path|aic8800DC" "0xc8a1 0x2082 aic_fw_path|aic8800D80X2" "0xc8a1 0xc08d testmode|" \
+	"0xc8a1 0xc08d aic_fw_path no-firmware|" "0x024c 0xb733 aic_fw_path|" "none none aic_fw_path|"; do
+	read -r vendor device parameter firmware <<-EOF
+		${case%|*}
+	EOF
+	want=${case#*|}
+	new_root insmod
+	mkdir -p "$r/sys/bus/sdio/devices" "$r/sys/module"
+	if [ "$vendor" != none ]; then
+		mkdir "$r/sys/bus/sdio/devices/mmc1:0001:1"
+		echo "$vendor" > "$r/sys/bus/sdio/devices/mmc1:0001:1/vendor"
+		echo "$device" > "$r/sys/bus/sdio/devices/mmc1:0001:1/device"
+	fi
+	[ -n "$firmware" ] || mkdir -p "$r/lib/firmware/aic8800_sdio/aic8800DC" "$r/lib/firmware/aic8800_sdio/aic8800D80X2"
+	fake_module "$r/mnt/system/ko/aic8800_bsp.ko" "$parameter"
+	trace /usr/lib/gluur/kmod wifi > "$work/b"
+	[ -z "$want" ] || want=", \"aic_fw_path=/lib/firmware/aic8800_sdio/$want\""
+	grep -qxF "run \"insmod\", \"/mnt/system/ko/aic8800_bsp.ko\"$want" "$work/b" && [ "$(wc -l < "$work/b")" = 4 ] || fail "aic_fw_path: $case: $(cat "$work/b" "$work/log")"
+done
+echo "ok: aic8800_bsp gets the folder with the firmware of the AIC8800DC and AIC8800D80X2, if it has the parameter"
 echo "ok: soph_mipi_rx gets lt_int=1 only if it has the parameter; modules of the running kernel come first"
 
 # --- board
@@ -156,7 +176,7 @@ for case in "|alpha|" "|alpha|ue" "|beta|ue" "|beta|c" "|pcie|ux" "|pcie|" "1-0x
 	for action in start re-detect re-init get_hdmi_version; do
 		for side in a b; do
 			board_root "$devices" "$hw" "$version"
-			if [ $side = a ]; then script=$U/S15kvmhwd; else script=$I/S15kvmhwd; fi
+			if [ $side = a ]; then script=$U/S15kvmhwd; else script=/usr/lib/gluur/board; fi
 			trace $script $action | grep -vE '^run "(sync|mountpoint)"' > "$work/$side" || :
 			cat "$r"/etc/kvm/hw "$r"/etc/kvm/hdmi_version >> "$work/$side" 2> /dev/null || :
 		done
@@ -169,7 +189,7 @@ for case in "|alpha|" "|alpha|ue" "|beta|ue" "|beta|c" "|pcie|ux" "|pcie|" "1-0x
 	! grep -E '0x0300(11[6-9])|gpio(45[02-9])/' "$work/b" || fail "unexpected register"
 done
 board_root "" beta ue
-trace $I/S15kvmhwd start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sort | tr '\n' ' '
+trace /usr/lib/gluur/board start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sort | tr '\n' ' '
 echo
 echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases, and never presses power or reset"
 
@@ -180,7 +200,7 @@ for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 		[ $side = a ] || unmounted=${case#*|}
 		board_root "" "$hw" ue
 		[ "$side $unmounted" != "b 0" ] || : > "$r/boot/no-hw-pins"
-		trace $I/S15kvmhwd start | grep -v '^run "mountpoint"' > "$work/$side"
+		trace /usr/lib/gluur/board start | grep -v '^run "mountpoint"' > "$work/$side"
 	done
 	unmounted=0
 	grep -q 'gpio503' "$work/a" || fail "no-hw-pins: nothing to compare with"
@@ -191,102 +211,9 @@ done
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
 tracer=
-# --- USB gadget. configfs makes some directories by itself; "mkdir" does here.
-usb_root() {
-	new_root sleep
-	mkdir -p "$r/sys/kernel/config/usb_gadget" "$r/sys/class/udc/4340000.usb" "$r/sys/bus/platform/drivers/dwc2"
-	stub mkdir <<-'EOF'
-		/bin/mkdir "$@" || exit 1
-		for d; do
-			case "$d" in
-			*g0) /bin/mkdir "$d/strings" "$d/configs" "$d/functions" "$d/os_desc" ;;
-			*ncm.usb0) /bin/mkdir -p "$d/os_desc/interface.ncm" ;;
-			*rndis.usb0) /bin/mkdir -p "$d/os_desc/interface.rndis" ;;
-			*mass_storage.disk0) /bin/mkdir "$d/lun.0" ;;
-			*c.1) /bin/mkdir "$d/strings" ;;
-			esac
-		done
-	EOF
-}
-tree() { # every attribute and link with its content
-	(cd "$r" && find sys/kernel/config sys/bus proc/cviusb -type f -exec sh -c 'for f; do echo "$f $(od -An -v -tx1 "$f" | tr -d " \n")"; done' _ {} +
-		find sys/kernel/config -type l -exec sh -c 'for f; do echo "$f -> $(readlink "$f")"; done' _ {} +) | sort
-}
-count=0
-partition=$(printf '/dev/mmcblk0p3\n' | od -An -v -tx1 | tr -d ' \n')
-names='sys/kernel/config/usb_gadget/g0/strings/0x409/(manufacturer|product)'
-for mode in S03usbdev S03usbhid; do
-	for flags in "" "BIOS" "usb.notwakeup" "usb.ncm" "usb.rndis0" "usb.ncm usb.rndis0" "usb.disk0" \
-		"usb.disk0=/data/x.img" "usb.disk0 usb.disk0.ro" "disable_hid usb.disk0" "usb.vid=0x1234 usb.pid=0x5678" \
-		"usb.rndis0 usb.disk0 BIOS"; do
-		for actions in start "start stop" "start stop start" "start restart_phy" "start stop_start" "start restart"; do
-			for side in a b; do
-				usb_root
-				for flag in $flags; do
-					case "$flag" in
-					*=*) echo "${flag#*=}" > "$r/boot/${flag%%=*}" ;;
-					*) : > "$r/boot/$flag" ;;
-					esac
-				done
-				if [ $side = a ]; then script=$U/$mode; else script=$I/$mode; fi
-				for action in $actions; do in_root $script "$action" > "$work/log" 2>&1 || :; done
-				tree > "$work/$side"
-			done
-			# An empty /boot/usb.disk0 meant partition 3: it is never shown.
-			sed -i "s,^\(sys/kernel/config/.*/lun.0/file\) $partition\$,,; /^\$/d" "$work/a"
-			! grep -q "$partition" "$work/b" || fail "partition 3 is shown: $mode, $flags"
-			# The only other difference: the names of the maker and the product.
-			[ "$(grep -cE "$names" "$work/a")" = 2 ] && [ "$(grep -cE "$names" "$work/b")" = 2 ] || fail "usb: names"
-			sed -i -E "s,^($names) (7369706565640a|4e616e6f4b564d0a)\$,\1 476c7575720a," "$work/a" # sipeed, NanoKVM: Gluur
-			same "usb: $mode, $flags, $actions"
-			[ "$(wc -l < "$work/a")" -gt 12 ] || fail "usb: empty tree"
-			count=$((count + 1))
-		done
-	done
-done
-# The files above hold the sum of all writes. In the kernel each write replaces
-# the value, so the single writes have to be the same too.
-tracer=in_root_proc
-for mode in S03usbdev S03usbhid; do
-	for flags in "" "BIOS usb.ncm usb.rndis0 usb.disk0"; do
-		for side in a b; do
-			usb_root
-			for flag in $flags; do : > "$r/boot/$flag"; done
-			if [ $side = a ]; then script=$U/$mode; else script=$I/$mode; fi
-			trace $script start | grep '^/sys/kernel/config' | sort > "$work/$side"
-		done
-		sed -i -E 's,^(/sys/kernel/config/usb_gadget/g0/strings/0x409/(manufacturer|product)) .*,\1 "Gluur\\n",' "$work/a"
-		sed -i '/lun.0\/file "\/dev\/mmcblk0p3/d' "$work/a"
-		same "usb writes: $mode, $flags"
-		grep -q 'report_desc ".\{60,\}"' "$work/b" || fail "no HID descriptor in the trace"
-	done
-done
-tracer=
-for disk in /dev/mmcblk0p3 /dev/mmcblk0p4 /dev/mmcblk0 /data/link; do
-	usb_root
-	mkdir -p "$r/data"
-	ln -s /dev/mmcblk0p3 "$r/data/link"
-	echo $disk > "$r/boot/usb.disk0"
-	in_root $I/S03usbdev start > "$work/log" 2>&1 || :
-	[ -d "$r/sys/kernel/config/usb_gadget/g0/functions/mass_storage.disk0" ] || fail "no drive"
-	[ ! -s "$r/sys/kernel/config/usb_gadget/g0/functions/mass_storage.disk0/lun.0/file" ] || fail "$disk is shown to the host"
-done
-for script in S03usbdev S03usbhid; do
-	for action in start stop restart stop_start restart_phy; do
-		usb_root
-		sed -i 's/^usb_by_server=no$/usb_by_server=yes/' "$r/etc/conf.d/gluur"
-		in_root $I/$script $action > "$work/log" 2>&1 || fail "usb_by_server: $(cat "$work/log")"
-		[ -z "$(find "$r/sys/kernel/config/usb_gadget" "$r/sys/bus/platform/drivers/dwc2" -mindepth 1)" ] && [ ! -s "$r/proc/cviusb/otg_role" ] ||
-			fail "$script $action touches the server's USB device"
-	done
-done
-echo "ok: no part of the card is shown to the host; with usb_by_server=yes the scripts do nothing"
-echo "ok: and with the same single writes, the HID descriptors in one piece"
-echo "ok: usb-gadget leaves the same gadget as S03usbdev and S03usbhid, but for maker and product, in $count cases"
-
 # --- file systems. tests/qemu.py of the image repository does this for real.
 fs_root() { # partitions "name:major:minor:start:size", root device number, blocks of the system
-	new_root parted mke2fs resize2fs mount umount swapon sleep sync e2fsck blockdev mknod chattr logger
+	new_root parted mke2fs resize2fs mount umount sleep sync e2fsck blockdev mknod chattr logger
 	stub mountpoint <<-EOF
 		case "\$1 \$2" in
 		"-d /") echo $2 ;;
@@ -319,7 +246,7 @@ fs_root() { # partitions "name:major:minor:start:size", root device number, bloc
 		echo "$size" > "$r/sys/class/block/$name/size"
 	done
 }
-calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mke2fs|resize|mount |swapon|e2fsck)' > "$work/b" || :; }
+calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mke2fs|resize|mount |e2fsck)' > "$work/b" || :; }
 big="mmcblk0:179:0:0:62333952"
 p2="mmcblk0p2:179:2:98304:4161536"
 p3="mmcblk0p3:179:3:65536:32768"
@@ -404,13 +331,12 @@ hash=$(printf 'UID: 01234567_89abcdef\n' | sha512sum | cut -c 1-4)
 mac=48:da:35:6f:${hash%??}:${hash#??}
 grep -q "\"address\", \"$mac\"" "$work/b" || fail "mac: $(cat "$work/b")"
 [ "$(cat "$r/etc/hostname")" = "gluur-$hash" ] && grep -q "127.0.1.1.*gluur-$hash" "$r/etc/hosts" || fail hostname
-[ "$(cat "$r/device_key")" = 0123456789abcdef ] || fail "device_key"
 printf 'my-kvm\r\n' > "$r/boot/hostname"
 printf '02:00:00:00:00:01\r\n' > "$r/boot/eth.mac"
 trace /usr/lib/gluur/identity > "$work/b"
 grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/etc/hostname")" = my-kvm ] &&
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
-echo "ok: hostname, MAC address and device_key"
+echo "ok: hostname and MAC address"
 
 # --- the name for mDNS, with a stand-in for avahi that finds "gluur" taken
 new_root hostname
@@ -443,7 +369,7 @@ mkdir -p "$r/var/lib/gluur"
 stored=$r/var/lib/gluur/mdns-name
 mdns() { # seconds
 	rm -f "$r/names" "$r/said"
-	in_root_proc sh -c "/etc/init.d/S50avahi-daemon start; sleep $1; cp /run/gluur-avahi.conf /conf; /etc/init.d/S50avahi-daemon stop; sleep 0.5" > "$work/log" 2>&1
+	in_root_proc sh -c "/usr/lib/gluur/mdns start; sleep $1; cp /run/gluur-avahi.conf /conf; /usr/lib/gluur/mdns stop; sleep 0.5" > "$work/log" 2>&1
 	asked=$(cat "$r/names")
 }
 : > "$r/taken"
@@ -463,9 +389,7 @@ echo my-kvm > "$r/boot/hostname"
 mdns 4
 [ "$asked" = "asked for own-name" ] && [ ! -e "$stored" ] || fail "mdns: name of the owner: $asked"
 rm "$r/boot/hostname"
-grep -qx 'enable-dbus=no' "$r/conf" && ! grep -q '^use-ipv6=no' "$r/conf" || fail "mdns: settings for the Go server"
-sed -i 's/^gluur_server=.*/gluur_server=rust/' "$r/etc/conf.d/gluur"
-mdns 1
+grep -qx 'enable-dbus=no' "$r/conf" || fail "mdns: D-Bus"
 [ "$(grep -cxE 'use-ipv6=no|publish-aaaa-on-ipv4=no' "$r/conf")" = 2 ] && [ "$(grep -c '^use-ipv6=' "$r/conf")" = 1 ] || fail "mdns: IPv4 only"
 sed -i 's/^gluur_listen=.*/gluur_listen=[::]:443/' "$r/etc/conf.d/gluur"
 mdns 1
@@ -475,10 +399,10 @@ echo "ok: mdns: gluur, or the next free name, which stays; the name of the owner
 # --- /boot/no-wifi: no driver is loaded
 new_root
 mkdir -p "$r/boot"
-sed -n '/^start()/,/^}/p' rootfs/etc/init.d/gluur-wifi > "$work/wifi-start"
+sed -n '/^start()/,/^}/p' "$here/../../rootfs/etc/init.d/gluur-wifi" > "$work/wifi-start"
 grep -q 'kmod wifi' "$work/wifi-start" || fail "the Wi-Fi service changed"
 for flag in no yes; do
-	sed "s,/boot/no-wifi,$work/no-wifi,; s,/usr/lib/gluur/kmod,echo kmod,; s,/etc/init.d/S30wifi,echo S30wifi,; s,sleep 1,:," "$work/wifi-start" > "$work/wifi-$flag"
+	sed "s,/boot/no-wifi,$work/no-wifi,; s,/usr/lib/gluur/kmod,echo kmod,; s,sleep 1,:," "$work/wifi-start" > "$work/wifi-$flag"
 	if [ $flag = yes ]; then : > "$work/no-wifi"; else rm -f "$work/no-wifi"; fi
 	{ printf '%s() { :; }\n' einfo ebegin eend; cat "$work/wifi-$flag"; echo start; } > "$work/wifi-run"
 	dash "$work/wifi-run" > "$work/wifi-out-$flag" || :
@@ -513,7 +437,9 @@ echo "ok: bootlog keeps the last five starts and says when a start did not finis
 # --- Ethernet, in a real network with a second host (10.7.0.9 and DHCP)
 eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expected name server
 	new_root
-	ln -sf ../tmp/resolv.conf "$r/etc/resolv.conf"
+	ln -sf /run/gluur-net/resolv.conf "$r/etc/resolv.conf"
+	mkdir -p "$r/run/gluur-net" # as net-guard does
+	[ -z "${CHOSEN:-}" ] || echo "$CHOSEN" > "$r/boot/resolv.conf"
 	[ -z "$1" ] || printf '%b' "$1" > "$r/boot/eth.nodhcp"
 	mkdir -p "$r/tmp"
 	cat > "$r/udhcpd.conf" <<-EOF
@@ -547,31 +473,12 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 	diff "$work/a" "$work/b" || { cat "$work/log"; fail "eth: $1"; }
 }
 DHCP=1 eth_case "" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
+DHCP=1 CHOSEN="nameserver 192.0.2.53" eth_case "" 10.7.0.100/24 10.7.0.9 192.0.2.53
 eth_case "10.7.0.20/24 10.7.0.9\n" 10.7.0.20/24 10.7.0.9 10.7.0.9
 eth_case "\n10.7.0.9/24\r\n 10.7.0.21/24 \r\n10.7.0.22" 10.7.0.21/24 10.7.0.1 10.7.0.1
 eth_case "10.7.0.1/24" 10.7.0.1/24 10.7.0.254 10.7.0.254
 eth_case "10.7.0.30/99" 10.7.0.30/16 10.7.0.1 10.7.0.1
-echo "ok: eth: DHCP, fixed address, address in use skipped, computed gateway; resolv.conf stays a link"
-
-# --- Wi-Fi with stand-ins for the radio programs
-new_root ip wpa_supplicant hostapd udhcpd udhcpc killall
-printf 'My net' > "$r/boot/wifi.ssid"
-printf 'pass word 1' > "$r/boot/wifi.pass"
-trace $I/S30wifi start > "$work/b"
-grep -q 'run "wpa_supplicant", "-B", "-i", "wlan0"' "$work/b" || fail "no wpa_supplicant"
-grep -q '"udhcpc", "-i", "wlan0"' "$work/b" || fail "no udhcpc for wlan0"
-[ ! -e "$r/boot/wifi.pass" ] && [ "$(cat "$r/etc/kvm/wifi.pass")" = "pass word 1" ] || fail "wifi.pass not moved"
-[ "$(stat -c %a "$r/etc/kvm/wifi.pass" "$r/etc/wpa_supplicant.conf" | sort -u)" = 600 ] || fail "Wi-Fi files can be read by others"
-grep -q 'ssid="My net"' "$r/etc/wpa_supplicant.conf" && ! grep -q "pass word" "$r/etc/wpa_supplicant.conf" && ! grep -q "execve.*pass word" "$r/trace" || fail "wpa_supplicant.conf"
-echo Gluur > "$r/kvmapp/kvm/ap.ssid"
-echo 12345678 > "$r/kvmapp/kvm/ap.pass"
-trace $I/S30wifi ap > "$work/b"
-grep -q '"hostapd", "-B"' "$work/b" && grep -q '"udhcpd", "-S"' "$work/b" || fail "no access point"
-grep -qx ssid=Gluur "$r/etc/hostapd.conf" && grep -qx wpa_passphrase=12345678 "$r/etc/hostapd.conf" || fail hostapd.conf
-[ -e "$r/tmp/wifiap" ] || fail "no /tmp/wifiap"
-trace $I/S30wifi stop > "$work/b"
-[ ! -e "$r/tmp/wifiap" ] || fail "/tmp/wifiap left"
-echo "ok: wifi: client, access point and stop"
+echo "ok: eth: DHCP, fixed address, address in use skipped, computed gateway, name servers of the owner; resolv.conf stays a link"
 
 # --- settings from the configuration partition. The card is a folder here and the
 # program is made up; tests/qemu.py of the image repository does it for real.
@@ -822,45 +729,46 @@ echo "ok: config: runs the program when the partition is mounted, closes the set
 
 # --- SSH, with the real sshd
 new_root
-mkdir -p "$r/etc/kvm" "$r/var/empty" "$r/var/lib/gluur"
+mkdir -p "$r/var/empty" "$r/var/lib/gluur"
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/boot/keys"
 cat > "$r/ssh.sh" <<-EOF
 	mount -t proc proc /proc
 	ip link set lo up
 	S=/var/lib/gluur/state/system/ssh
-	n() { sleep 1; echo "\$1 \$(pidof sshd | wc -w) \$(ls /etc/kvm)"; }
-	$I/S50sshd start; n "no key"
-	mkdir -p /var/lib/gluur/state/system; echo on > \$S; $I/S50sshd start; n "on without a key"
+	n() { sleep 1; echo "\$1 \$(pidof sshd | wc -w)"; }
+	/usr/lib/gluur/ssh start; n "no key"
+	mkdir -p /var/lib/gluur/state/system; echo on > \$S; /usr/lib/gluur/ssh start; n "on without a key"
 	mv /boot/keys /boot/authorized_keys
-	echo off > \$S; $I/S50sshd start; n "off wins over the key"
-	echo nonsense > \$S; $I/S50sshd start; n nonsense
-	echo on > /good; ln -sf /good \$S; $I/S50sshd start; n link
-	rm \$S; $I/S50sshd start; $I/S50sshd start; n "key in the image"
+	echo off > \$S; /usr/lib/gluur/ssh start; n "off wins over the key"
+	echo nonsense > \$S; /usr/lib/gluur/ssh start; n nonsense
+	echo on > /good; ln -sf /good \$S; /usr/lib/gluur/ssh start; n link
+	rm \$S; /usr/lib/gluur/ssh start; /usr/lib/gluur/ssh start; n "key in the image"
 	stat -c %a /root/.ssh/authorized_keys /etc/ssh/ssh_host_ed25519_key
 	/usr/sbin/sshd -T | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords|passwordauthentication|kbdinteractiveauthentication) ' | sort
 	grep -c . /root/.ssh/authorized_keys
-	$I/S50sshd permanent_off; n permanent_off; cat \$S
-	$I/S50sshd start; n start
-	: > /boot/start_ssh_once; $I/S50sshd start; n once; ls /boot/start_ssh_once 2>&1
-	$I/S50sshd stop; sleep 1
-	$I/S50sshd permanent_on; n permanent_on; cat \$S
-	$I/S50sshd stop
+	echo off > \$S; /usr/lib/gluur/ssh stop; n off
+	/usr/lib/gluur/ssh start; n start
+	: > /boot/start_ssh_once; /usr/lib/gluur/ssh start; n once; ls /boot/start_ssh_once 2>&1
+	/usr/lib/gluur/ssh stop; n stop
+	echo on > \$S; /usr/lib/gluur/ssh start; n on
+	/usr/lib/gluur/ssh restart; n restart
+	/usr/lib/gluur/ssh stop
 	printf 'Secret-1\nSecret-1\n' | passwd root > /dev/null 2>&1; grep -c '^root:\\$' /etc/shadow
 EOF
 in_machine sh /ssh.sh > "$work/b" 2>&1 || :
 cat > "$work/a" <<-'EOF'
 	SSH does not start
-	no key 0 ssh_stop
+	no key 0
 	There is no key for SSH
 	SSH does not start
-	on without a key 0 ssh_stop
+	on without a key 0
 	SSH does not start
-	off wins over the key 0 ssh_stop
+	off wins over the key 0
 	SSH does not start
-	nonsense 0 ssh_stop
+	nonsense 0
 	SSH does not start
-	link 0 ssh_stop
+	link 0
 	ssh-keygen: generating new host keys: RSA ECDSA ED25519 MLDSA44-ED25519
 	key in the image 1
 	600
@@ -870,16 +778,16 @@ cat > "$work/a" <<-'EOF'
 	permitemptypasswords no
 	permitrootlogin prohibit-password
 	1
-	permanent_off 0 ssh_stop
-	off
+	off 0
 	SSH does not start
-	start 0 ssh_stop
-	once 1 ssh_stop
+	start 0
+	once 1
 	ls: /boot/start_ssh_once: No such file or directory
-	permanent_on 1
-	on
+	stop 0
+	on 1
+	restart 1
 	1
 EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
-echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, ssh_stop, start_ssh_once, permanent_on/off, passwd from standard input"
+echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, start_ssh_once, restart, passwd from standard input"

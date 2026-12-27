@@ -80,7 +80,7 @@ import() {
 	fi
 	if [ ! -x "$gluur_program" ]; then
 		[ $found = yes ] || return 0
-		say "files are there, but this server cannot import them"
+		say "files are there, but $gluur_program is missing"
 		result "Nothing was imported and no file was changed: the server on this device cannot import settings. Remove files with passwords or keys from this partition."
 		return 0
 	fi
@@ -133,7 +133,7 @@ look() {
 		close_setup
 		status=1
 	fi
-	# As with /data: the Go server cannot give it to the attached computer.
+	# As with /data: nothing can give it to the attached computer.
 	hide_node $PART
 	return $status
 }

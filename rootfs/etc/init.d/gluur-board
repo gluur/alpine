@@ -3,7 +3,8 @@ description="Board type, pins and GPIOs"
 
 depend() {
 	need gluur-fs gluur-kmod
-	after gluur-usb
+	# The first start of a PCIe card restarts here.
+	after gluur-config gluur-identity
 }
 
 start() {

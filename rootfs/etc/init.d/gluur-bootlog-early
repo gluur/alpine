@@ -3,7 +3,7 @@ description="First part of the start log in /boot/log"
 
 depend() {
 	need gluur-fs
-	before gluur-kmod gluur-identity gluur-usb gluur-board
+	before gluur-kmod gluur-identity gluur-board
 }
 
 start() {

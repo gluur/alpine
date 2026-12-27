@@ -1,36 +1,32 @@
 # Gluur on Alpine Linux
 
-Based on NanoKVM by Sipeed, GPL-3.0.
-
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
 userland and works with the vendor's 5.10.4 kernel or our 5.10.276.
 
-- `kvm_system/`: display, button and status, built without MaixCDK
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `rootfs/`: OpenRC services, their scripts and settings
-- `build.sh`, `build-rootfs.sh`: the two programs, then the root file system
+- `build.sh`, `build-rootfs.sh`: `devmem`, then the root file system
 - [HARDWARE.md](HARDWARE.md): every register, GPIO and bus address touched
 
 ## Build
 
 On x86-64 Linux, without root rights:
 
-    CC="zig cc -target riscv64-linux-musl -mcpu=baseline_rv64" \
-    CXX="zig c++ -target riscv64-linux-musl -mcpu=baseline_rv64" ./build.sh
-    APK=/path/to/apk.static ./build-rootfs.sh --vendor VENDOR --server SERVER out/rootfs.tar.gz
+    CC="zig cc -target riscv64-linux-musl -mcpu=baseline_rv64" ./build.sh
+    APK=/path/to/apk.static ./build-rootfs.sh out/rootfs.tar.gz
 
-`VENDOR` and `SERVER` hold files that are never committed here. The head of
-`build-rootfs.sh` says where they go. Without the options the places are empty
-and can be filled later:
+These files are not in the archive. The `image` repository adds them.
+`--vendor VENDOR` does it here, for all but the server; the head of
+`build-rootfs.sh` says how:
 
 | Files | Place |
 |---|---|
-| modules of the running kernel | `/lib/modules/RELEASE/` |
+| modules of the running kernel, with our `nk_srtp.ko` | `/lib/modules/RELEASE/` |
 | modules of the stock kernel | `/mnt/system/ko/` |
 | **all** of the encoder's firmware, `coda980.bin` and `monet.bin` | `/usr/share/fw_vcodec/` |
 | Wi-Fi firmware | `/lib/firmware/` |
-| `NanoKVM-Server`, `web/`, `nk_srtp.ko` | `/kvmapp/server/` |
+| the server | `/usr/bin/gluur` |
 
 `packages.lock` pins each package. Alpine removes old builds, so when a version
 is gone, run with `UPDATE_LOCK=1` and commit the new file.
@@ -44,10 +40,9 @@ the configuration partition; see below. SSH makes its host keys at the first
 start.
 
 SSH accepts keys only. The file `ssh` in `/var/lib/gluur/state/system` says `on`
-or `off`; the configuration partition and the Go server's web page write it.
+or `off`; it comes from the configuration partition.
 Without that file SSH is on if `/boot/authorized_keys` has a key, and off
-otherwise. Setting the password on the web page also sets
-root's, as on the stock system, but SSH does not take it.
+otherwise.
 
 ## Services
 
@@ -58,25 +53,21 @@ root's, as on the stock system, but SSH does not take it.
 | boot | `gluur-kmod` | `kmod start` | S00kmod |
 | boot | `gluur-config` | `config start` | |
 | boot | `gluur-identity` | `identity` | S10uuid |
-| boot | `gluur-usb` | `usb-gadget`, `usbnet` | S03usbdev, S03usbhid, S30rndis |
 | boot | `gluur-board` | `board` | S15kvmhwd |
-| default | `gluur-eth` | `eth`, `udhcpc.script` | S30eth |
+| default | `gluur-eth` | `net-guard`, `eth`, `udhcpc.script` | S30eth |
 | default | `gluur-ssh` | `ssh` | S50sshd |
 | default | `gluur-data` | `data` | S01fs |
-| default | `gluur` | `server-prepare` | S95nanokvm |
-| default | `gluur-wifi` | `kmod wifi`, `wifi` | S25wifimod, S30wifi |
-| default | `gluur-optional` | files below | S50avahi-daemon, S80dnsmasq, S98tailscaled |
+| default | `gluur` | `server-prepare`, `server-run` | S95nanokvm |
+| default | `gluur-wifi` | `kmod wifi` | S25wifimod |
+| default | `gluur-mdns` | `mdns` | S50avahi-daemon |
 | default | `gluur-bootlog` | `bootlog late` | |
 | default | `ntpd`, with `swclock` in boot | Alpine's | S49ntp |
 
-The scripts are in `/usr/lib/gluur`. The server and `kvm_system` call
-scripts by their old names, so `/kvmapp/system/init.d/S...` and
-`/etc/init.d/S...` are still there and call the same scripts. The server's
-settings are in `/etc/conf.d/gluur`; its log is in RAM, read it with
-`logread`.
+The scripts are in `/usr/lib/gluur`. The server's settings are in
+`/etc/conf.d/gluur`; its log is in RAM, read it with `logread`.
 
 A hardware script that fails gives a warning only: network and SSH start
-whatever happens to the modules, the USB gadget or the board detection.
+whatever happens to the modules or the board detection.
 
 ## Finding the device
 
@@ -108,9 +99,8 @@ None is needed for normal use.
 | File | Effect |
 |---|---|
 | `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
-| `no-wifi` | no Wi-Fi driver is loaded. Wi-Fi is not supported yet, so our images have it |
-| `usb.disk0` | the host sees an empty USB drive, for images of the Go server; a file name in it puts that image in |
-| `usb.rndis0`, `usb.ncm` | USB network |
+| `no-wifi` | no Wi-Fi driver is loaded |
+| `eth.nodhcp`, `resolv.conf` | fixed address and name servers, for the time that the server does not manage the network |
 
 ## Configuration partition
 
@@ -128,8 +118,8 @@ start, before network, SSH and server:
    `/etc/conf.d/gluur` say where program and `STATE` are. If there is no such
    program, the files stay as they are and `result.txt` says so. If it hangs or
    crashes and there are files, `--unreadable` follows.
-3. It unmounts the partition and removes the name `/dev/mmcblk0p3`, so that the
-   Go server cannot show it to the host.
+3. It unmounts the partition and removes the name `/dev/mmcblk0p3`, so that
+   nothing can show it to the host.
 4. It checks and applies what is in `STATE/system`. This happens at every start,
    with or without the partition, so it does not matter where a power cut comes:
    `authorized_keys` becomes root's list, together with the keys in
@@ -176,19 +166,14 @@ system. If the line says `NOT USED`:
     e2fsck -f /dev/mmcblk0p4         # repair it and look at what it says, or
     /usr/lib/gluur/data erase        # make it anew: EVERYTHING ON IT IS LOST
 
-With the Rust server, first `rc-service gluur stop`, and `start` afterwards.
+First `rc-service gluur stop`, and `start` afterwards.
 
-The host never sees the partition as a disk. The Go server could do that, by the
-name of its device, so the name goes away while `/data` is mounted; its web
-page then shows an error. `/usr/lib/gluur/data stop` unmounts and brings it back.
+The host never sees the partition as a disk: its name in `/dev` goes away while
+`/data` is mounted. `/usr/lib/gluur/data stop` unmounts and brings it back.
 
-## The Rust server
+## The server
 
-The archive is for either server. `gluur_server` in `/etc/conf.d/gluur` says which
-one runs: `go` (as it comes) or `rust`. For `rust` an image needs three more
-things, which the `image` repository does: the program as `/usr/bin/gluur`,
-`usb_by_server=yes`, and `/etc/resolv.conf` as a link to
-`/run/gluur-net/resolv.conf`. Then:
+The server is one program, `/usr/bin/gluur`, which the `image` repository adds.
 
 - `server-run` starts `gluur run` with HTTPS on port 443, `--network on`, the
   images in `/data/images` and the updates in `/var/lib/gluur/versions`. The board
@@ -197,32 +182,25 @@ things, which the `image` repository does: the program as `/usr/bin/gluur`,
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
-- `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
+- It defines the USB device for the host. `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
   somebody puts in a USB number that they may use.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
   network process is not there for a minute, Ethernet starts with `eth`, that is
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
   start. An address that the server left behind stays, but nobody renews it.
-- `gluur-wifi` only loads the drivers.
+  `/etc/resolv.conf` is a link to `/run/gluur-net/resolv.conf`.
+- It connects Wi-Fi; `gluur-wifi` only loads the drivers. `aic8800_bsp` gets the
+  folder of its firmware for the chips AIC8800DC and AIC8800D80X2.
 - **The first person who opens the page becomes the administrator**, unless
   `gluur.toml` on the configuration partition has `[admin]`. The owner has to do that
   at once, on a trusted network. With a mistake in that file nobody can, see
   "Configuration partition".
-- `kvm_system` does not run: no display, and the button does nothing.
-
-## Who defines the USB device
-
-Only one USB device can be connected, so either the script or the server defines
-it. `usb_by_server` in `/etc/conf.d/gluur`:
-
-| Value | For | Effect |
-|---|---|---|
-| `no` | the Go server | `usb-gadget` defines it, also when called by the old names |
-| `yes` | the Rust server | `usb-gadget` does nothing, and there is no USB network |
-
-The Rust server's roles have users and groups without shell and password:
-`gluur-web` 8101, `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104,
-`gluur-net` 8105.
+- The small display shows the address and the state. A press on the button of the
+  device wakes it and goes to the next page. `board` lets the display out of reset
+  and loads its I2C bus, `/dev/i2c-5`. No real display was tried yet.
+- Its roles have users and groups without shell and password: `gluur-web` 8101,
+  `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
+  `gluur-screen` 8106.
 
 ## For an SD card image
 
@@ -243,37 +221,24 @@ The `image` repository makes one. What it relies on:
 - Make the ext4 file system with `-O ^orphan_file`: that feature is newer than
   the 5.10 kernel.
 - Partition 1: `fip.bin` and `boot.sd` (required; 13 MB together with our
-  kernel). Optional: `authorized_keys`, which switches SSH on; the flag files above; `ver` (name of the image, shown on the web page).
+  kernel). Optional: `authorized_keys`, which switches SSH on; the flag files above.
 - Files to add to partition 2: those in the table under "Build". Encoder
   firmware and video modules are required for a picture. The modules have to
   match the kernel in `boot.sd`.
 - Give partition 2 its final size, up to 2080 MB on the card, in the partition table. Its file system
   may be smaller: `gluur-fs` grows it at the first start. With modules, firmware
-  and server it holds about 70 MB, so 256 MB in the image is enough.
+  and server it holds about 60 MB, so 256 MB in the image is enough.
 - Do not start the image before copying it: the first start makes the SSH host
   keys, which must differ between devices.
 
-## Names that stay
-
-| Name | Why |
-|---|---|
-| `NanoKVM-Server`, `/kvmapp`, `kvm_system`, `/etc/kvm` | the server's build and its paths |
-| `S95nanokvm` and the other `S...` files | the server and `kvm_system` call them |
-| `/tmp/nanokvm_wd`, `/dev/shm/nanokvm_vi_state` | shared between the server and `kvm_system` |
-| `web/sipeed.ico` | the file that `/boot/logo.ico` replaces, if the web page has it |
-| USB configuration text `NanoKVM`, disk name `NanoKVM USB Mass Storage` | only maker and product were renamed; the rest of the gadget is as before |
-| `tests/services/upstream/` | Sipeed's scripts, unchanged, to compare with |
-
 ## Different from the stock system
 
+- The server is ours. Nothing of Sipeed's application is in the archive.
 - The data partition is ext4 and not exFAT, and is never shown to the host.
-- Holding the button for 9 seconds clears the web login only, and does not make
-  the root password `root`.
+- Holding the button does not reset any password.
 - SSH accepts keys only, and is off unless it was switched on.
-- The display, the setup Wi-Fi and the USB maker and product say Gluur.
-- The server runs from `/kvmapp/server`, not from a copy in `/tmp`.
+- There is no USB network and no access point for the setup.
 - `/boot/eth.mac` works (upstream reads another name).
-- Wi-Fi settings can be read by root only.
 - No SSDP: Alpine has no `ssdpd`. No PicoClaw. dnsmasq, Tailscale and Python
   are not installed.
 
@@ -283,11 +248,11 @@ The `image` repository makes one. What it relies on:
     tests/make-root.sh DIR              # x86-64 root for the next two
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
-    ROOT=DIR tests/rust/run.sh          # what is around the Rust server
-    ALPINE_ROOT=DIR tests/kvm_system/run.sh
+    ROOT=DIR tests/server/run.sh        # starting the server again, and who has the network
     tests/rootfs.sh                     # contents of the archive
 
 They run on x86-64 with stand-ins for the hardware. The riscv64 system is
-started in QEMU by `tests/qemu.py` of the `image` repository.
+started in QEMU by `images/nanokvm/tests/qemu.py` of the `image` repository.
 
-License: GPL-3.0, see `LICENSE`. `kvm_system/lib/libqr` is MIT.
+License: GPL-3.0, see `LICENSE`. `board` and `kmod` follow scripts of NanoKVM by
+Sipeed, also GPL-3.0; the originals are in `tests/services/upstream`.

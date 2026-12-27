@@ -1,11 +1,8 @@
 alpine-base
 avahi
-busybox-extras
 ca-certificates-bundle
 e2fsprogs-extra
-hostapd
 i2c-tools
-iptables
 openssh-keygen
 openssh-server
 openssh-sftp-server

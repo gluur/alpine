@@ -4,7 +4,7 @@ description="Settings from the configuration partition"
 depend() {
 	need gluur-fs
 	after gluur-bootlog-early gluur-kmod hostname swclock seedrng
-	before gluur-identity gluur-usb net logger
+	before gluur-identity net logger
 }
 
 start() {

@@ -1,22 +1,15 @@
 #!/sbin/openrc-run
-description="The server, and kvm_system if it is the Go server"
+description="The Gluur server"
 
-: "${server:=/kvmapp/server/NanoKVM-Server}"
-: "${helper:=/kvmapp/kvm_system/kvm_system}"
-server_pid=/run/gluur-server.pid
-helper_pid=/run/gluur-kvm_system.pid
-# The server gets 20 seconds to let go of the video hardware.
-retry=INT/20/TERM/5/KILL/2
-# The Rust server: a script that starts it again when it ends
-rust_run=/usr/lib/gluur/server-run
-rust_pid=/run/gluur-server-run.pid
+# A script that starts the server again when it ends
+run=/usr/lib/gluur/server-run
+pid=/run/gluur-server-run.pid
 
 depend() {
-	need gluur-fs gluur-kmod gluur-board
-	# "gluur-config" says whether the first visitor may set up the device.
-	after gluur-config gluur-usb gluur-eth gluur-ssh
 	# It keeps /data mounted in a place of its own, so it has to end first.
-	[ "${gluur_server:-go}" != rust ] || need gluur-data
+	need gluur-fs gluur-kmod gluur-board gluur-data
+	# "gluur-config" says whether the first visitor may set up the device.
+	after gluur-config gluur-eth gluur-ssh
 	use logger
 }
 
@@ -26,43 +19,16 @@ start_pre() {
 }
 
 start() {
-	if [ "${gluur_server:-go}" = rust ]; then
-		ebegin "Starting the server"
-		start-stop-daemon --start --background --make-pidfile --pidfile $rust_pid \
-			--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
-			--exec $rust_run
-		eend $?
-		return
-	fi
-	if [ -x "$helper" ]; then
-		ebegin "Starting kvm_system"
-		start-stop-daemon --start --background --make-pidfile --pidfile $helper_pid \
-			--exec "$helper"
-		eend $? || return 1
-	fi
 	ebegin "Starting the server"
-	# The server looks for "web" beside its own file.
-	start-stop-daemon --start --background --make-pidfile --pidfile $server_pid \
-		--chdir "${server%/*}" \
+	start-stop-daemon --start --background --make-pidfile --pidfile $pid \
 		--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
-		--exec "$server"
+		--exec $run
 	eend $?
 }
 
 stop() {
-	if [ -e $rust_pid ]; then
-		ebegin "Stopping the server"
-		# It waits up to 25 seconds for the server itself.
-		start-stop-daemon --stop --pidfile $rust_pid --retry TERM/40/KILL/2 --progress
-		eend $?
-		return
-	fi
-	# The server first: it owns the video hardware.
 	ebegin "Stopping the server"
-	start-stop-daemon --stop --pidfile $server_pid --exec "$server" --retry $retry --progress
-	eend $? || return 1
-	[ -x "$helper" ] || return 0
-	ebegin "Stopping kvm_system"
-	start-stop-daemon --stop --pidfile $helper_pid --exec "$helper" --retry $retry
+	# It waits up to 25 seconds for the server itself.
+	start-stop-daemon --stop --pidfile $pid --retry TERM/40/KILL/2 --progress
 	eend $?
 }

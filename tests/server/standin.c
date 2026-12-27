@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Stands in for the Rust server, only in tests: "gluur run" starts the roles
+// Stands in for the server, only in tests: "gluur run" starts the roles
 // web and net, which end when it is gone. What it does is in the file /mode:
 //   ends      ends at once
 //   no-net    has no net role

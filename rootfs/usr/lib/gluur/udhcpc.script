@@ -1,16 +1,11 @@
 #!/bin/sh
-# Called by udhcpc. Differs from Alpine's script in two ways: it writes through
-# the link /etc/resolv.conf instead of replacing it, and it runs the hooks in
-# /usr/share/udhcpc/default.script.d, where the server puts one for its DNS
-# settings.
+# Called by udhcpc for "eth". Unlike Alpine's script it writes through the link
+# /etc/resolv.conf instead of replacing it.
 . /usr/lib/gluur/common.sh
 LIB=/usr/lib/gluur
 : "${interface:?called by udhcpc}" "${ip:=}" "${mask:=}"
 
-case "$interface" in
-wl*) metric=300 ;;
-*) metric=200 ;;
-esac
+metric=200
 
 routes() {
 	while ip -4 route del default dev "$interface" 2> /dev/null; do :; done
@@ -35,7 +30,7 @@ case "${1:-}" in
 deconfig)
 	ip -4 addr flush dev "$interface"
 	ip link set "$interface" up
-	: | "$LIB/resolv" "$interface"
+	: | "$LIB/resolv"
 	;;
 bound | renew)
 	if ! ip -4 addr show dev "$interface" | grep -qF " $ip/$mask "; then
@@ -47,11 +42,7 @@ bound | renew)
 		names=${search:-${domain:-}}
 		[ -z "$names" ] || echo "search $names"
 		for server in ${dns:-}; do echo "nameserver $server"; done
-	} | "$LIB/resolv" "$interface"
+	} | "$LIB/resolv"
 	;;
 esac
-
-for hook in /usr/share/udhcpc/default.script.d/*; do
-	[ ! -f "$hook" ] || [ ! -x "$hook" ] || "$hook" "${1:-}"
-done
 exit 0

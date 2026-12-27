@@ -1,10 +1,6 @@
-# Settings of the server, see its README.
+# Settings of the server. The README of the alpine repository explains them.
 
-# Which server runs. "go": NanoKVM-Server with kvm_system. "rust": the program
-# gluur, which then manages the network too. It needs usb_by_server=yes, and
-# /etc/resolv.conf as a link to /run/gluur-net/resolv.conf.
-gluur_server=go
-# Where the Rust server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
+# Where the server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
 # [::]:443 is IPv6 and IPv4. With IPv6 there is often no NAT, so if your router
 # does not block connections from outside, the page can then be reached from the
 # internet. The first one who opens it becomes the administrator, unless there
@@ -13,33 +9,17 @@ gluur_listen=0.0.0.0:443
 # Its installed updates
 gluur_versions=/var/lib/gluur/versions
 # The numbers of its USB device, such as 1234:abcd. Use only numbers that you
-# may use. 1209:0001 is for private tests only and never for a release. Empty: the host sees no keyboard, mouse and drive.
+# may use. 1209:0001 is for private tests only and never for a release. Empty:
+# the host sees no keyboard, mouse and drive.
 gluur_usb_id=
 # Empty: from the type that "board" found
 gluur_board=
 # More options for "gluur run", separated by spaces
 gluur_options=
 
-# Who defines the USB keyboard, mice and drive for the host. "no": the script
-# usb-gadget, as the Go server NanoKVM-Server needs it. "yes": the server
-# itself, as the Rust server does; the script and the USB network are then off.
-usb_by_server=no
-
 # The program that reads the configuration partition ("gluur import-config"), and
 # the folder of its state. Without the program the files there are left alone.
 gluur_program=/usr/bin/gluur
 gluur_state=/var/lib/gluur/state
-
-# Encoder: our own firmware
-export KVM_ENCODER_HEIGHT_PAD=1
-export KVM_H264_MINQP=20
-export KVM_H264_MINIQP=16
-# Clear video memory that a crashed server left behind
-export KVM_RESET_STALE_POOLS=1
-# WebRTC: the crypto engine (nk_srtp.ko), and one send call per picture
-export KVM_SRTP_HW=1
-export KVM_VIDEO_BATCH=1
-# If a viewer gets nothing for 2 s, write a processor profile here
-export KVM_STALL_PROFILE=/tmp
 
 unset LD_LIBRARY_PATH

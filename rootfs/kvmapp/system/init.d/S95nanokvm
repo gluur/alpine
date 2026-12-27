@@ -1,9 +1,0 @@
-#!/bin/sh
-# Called by the server to restart itself.
-case "$1" in
-start | stop | restart) exec rc-service gluur "$1" ;;
-*)
-	echo "usage: $0 start|stop|restart" >&2
-	exit 1
-	;;
-esac

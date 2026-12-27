@@ -1,6 +1,5 @@
 #!/bin/sh
-# The hostname, the fixed MAC address of eth0 and /device_key, all from the
-# chip's number (S10uuid of the image, and S95nanokvm).
+# The hostname and the fixed MAC address of eth0, both from the chip's number.
 . /usr/lib/gluur/common.sh
 hash=$(uid_hash)
 
@@ -38,11 +37,5 @@ set_mac() {
 	echo "eth0: $mac"
 }
 
-device_key() {
-	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
-	awk '{ split($2, id, "_"); print id[1] id[2]; exit }' "/sys/class/cvi-base/base_uid" > "/device_key"
-}
-
-device_key
 set_hostname
 set_mac

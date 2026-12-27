@@ -13,7 +13,6 @@ CONF=/run/gluur-avahi.conf
 NOW=/run/gluur-mdns-name
 STORED=/var/lib/gluur/mdns-name
 STEP=30 # seconds between two looks at the name
-gluur_server=go
 gluur_listen=
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
@@ -39,7 +38,7 @@ wanted() {
 settings() { # name
 	# Who asks for the IPv6 address of a server without IPv6 waits in vain.
 	four=no
-	case "$gluur_server $gluur_listen" in "rust ["*) ;; rust*) four=yes ;; esac
+	case "$gluur_listen" in "["*) ;; *) four=yes ;; esac
 	awk -v name="$1" -v four=$four '
 		/^\[/ { part = $0 }
 		/^#?(host-name|use-ipv6|publish-aaaa-on-ipv4)=/ && (four == "yes" || /host-name/) { next }

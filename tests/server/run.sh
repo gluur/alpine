@@ -1,17 +1,16 @@
 #!/bin/sh
-# Runs server-run and net-guard with a stand-in for the Rust server. ROOT and CC
+# Runs server-run and net-guard with a stand-in for the server. ROOT and CC
 # as in tests/boot/run.sh.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
 here=$(cd "$(dirname "$0")" && pwd)
 : "${ROOT:?}" "${CC:=cc}"
-work=$(mktemp -d "${TMPDIR:-/tmp}/rust-test.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/server-test.XXXXXX")
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 r=$work/root
 cp -a "$ROOT" "$r"
 $CC -static -o "$r/usr/bin/gluur" "$here/standin.c"
 mkdir -p "$r/etc/kvm"
-sed -i 's/^gluur_server=go$/gluur_server=rust/' "$r/etc/conf.d/gluur"
 sed -i 's/^LEAST=5 /LEAST=1 /; s/^PATIENCE=25/PATIENCE=2/' "$r/usr/lib/gluur/server-run"
 sed -i 's/^WAIT=60/WAIT=3/; s/^STEP=5/STEP=1/' "$r/usr/lib/gluur/net-guard"
 cat > "$r/usr/lib/gluur/eth" <<'EOF'

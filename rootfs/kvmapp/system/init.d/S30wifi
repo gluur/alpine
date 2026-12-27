@@ -1,3 +1,0 @@
-#!/bin/sh
-# Called by the server and by kvm_system.
-exec /usr/lib/gluur/wifi "$@"

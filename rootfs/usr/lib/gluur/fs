@@ -1,6 +1,5 @@
 #!/bin/sh
-# The size of the system, /boot, configfs, name servers and swap (S01fs and the
-# parts of the image's S02config that a KVM uses). /data: see the script "data".
+# The size of the system, /boot and configfs. /data: see the script "data".
 . /usr/lib/gluur/common.sh
 DISK=mmcblk0
 
@@ -21,20 +20,13 @@ grow_root() {
 
 case "${1:-}" in
 start)
-	mkdir -p "/boot" "/etc/kvm" "/kvmapp/kvm" "/var/lib/misc"
+	mkdir -p "/boot" "/etc/kvm"
 	mounted /boot || mount -t vfat "/dev/${DISK}p1" "/boot" || echo "no /boot" >&2
-	# The server and the USB gadget both need configfs.
+	# The server makes its USB device in configfs.
 	mounted /sys/kernel/config || mount -t configfs configfs "/sys/kernel/config"
 	mounted /sys/kernel/debug || mount -t debugfs debugfs "/sys/kernel/debug"
 
 	grow_root
-
-	# /etc/resolv.conf is a link into RAM; the server writes through it.
-	[ ! -e "/boot/resolv.conf" ] || cat "/boot/resolv.conf" > "/etc/resolv.conf"
-
-	# The server makes /swapfile and enters it in /etc/inittab in a form that
-	# only sysvinit understands.
-	[ ! -e "/swapfile" ] || swapon "/swapfile" || :
 
 	mounted /sys/kernel/config
 	;;

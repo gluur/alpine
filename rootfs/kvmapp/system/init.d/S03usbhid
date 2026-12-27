@@ -1,3 +1,0 @@
-#!/bin/sh
-# USB gadget with keyboard and mice only; see S03usbdev.
-exec /usr/lib/gluur/usb-gadget hid-only "$@"

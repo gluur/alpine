@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Rust server manages the network. If it is not there for a minute, because
+# The server manages the network. If it is not there for a minute, because
 # it does not start or gave up the network, this brings up Ethernet with "eth",
 # so that the device can be reached over SSH.
 #

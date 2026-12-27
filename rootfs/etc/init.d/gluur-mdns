@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="The name gluur.local on the network (mDNS)"
+
+depend() {
+	need gluur-fs
+	after gluur gluur-eth gluur-wifi
+}
+
+start() {
+	ebegin "Starting mDNS"
+	/usr/lib/gluur/mdns start
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping mDNS"
+	/usr/lib/gluur/mdns stop
+	eend $?
+}

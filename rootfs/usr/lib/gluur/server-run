@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the Rust server and starts it again when it ends, later each time. SIGTERM
+# Runs the server and starts it again when it ends, later each time. SIGTERM
 # ends both. Only one server may use the video hardware, so this first waits for
 # all processes of the last one.
 . /usr/lib/gluur/common.sh

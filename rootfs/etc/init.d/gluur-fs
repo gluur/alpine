@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="/boot, configfs and name servers of the KVM"
+description="/boot and configfs, and the size of the system"
 
 depend() {
 	need localmount

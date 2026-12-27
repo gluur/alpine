@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ethernet (S30eth). /boot/eth.nodhcp holds lines "ADDRESS[/BITS] [GATEWAY]";
+# Ethernet without the server; see net-guard. /boot/eth.nodhcp holds lines "ADDRESS[/BITS] [GATEWAY]";
 # the first address that nobody else uses is taken. Without the file: DHCP.
 . /usr/lib/gluur/common.sh
 LIB=/usr/lib/gluur
@@ -36,7 +36,7 @@ static_address() {
 		arping -Dqc2 -Ieth0 "$address" < /dev/null || continue
 		ip addr add "$address/$bits" brd + dev eth0
 		ip route add default via "$gateway" dev eth0
-		echo "nameserver $gateway" | "$LIB/resolv" eth0
+		echo "nameserver $gateway" | "$LIB/resolv"
 		return 0
 	done
 	return 1

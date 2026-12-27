@@ -1,5 +1,0 @@
-#!/bin/sh
-# mDNS. The server deletes this file from /etc/init.d to switch mDNS off, and
-# copies it back to switch it on.
-[ -x /usr/sbin/avahi-daemon ] || exit 0
-exec /usr/lib/gluur/mdns "$@"

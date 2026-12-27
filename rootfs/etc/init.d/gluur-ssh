@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="SSH, unless it is switched off on the web page"
+description="SSH, if it is switched on"
 
 depend() {
 	need gluur-fs
@@ -8,12 +8,12 @@ depend() {
 
 start() {
 	ebegin "Starting SSH"
-	/etc/init.d/S50sshd start
+	/usr/lib/gluur/ssh start
 	eend $?
 }
 
 stop() {
 	ebegin "Stopping SSH"
-	/etc/init.d/S50sshd stop
+	/usr/lib/gluur/ssh stop
 	eend $?
 }

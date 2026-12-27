@@ -7,8 +7,11 @@ Nothing here is new: every access below is one that the stock system makes too.
 > every start, as `S15kvmhwd` does. Nothing touches I2C 0x50 or 0x56, or the
 > registers 0x0300116C to 0x03001190.
 
-`kvm_system` writes to the display on I2C and to nothing else; see
-[kvm_system/README.md](kvm_system/README.md).
+The server also uses the display (I2C bus 5, address 0x3D on the Cube, 0x3C on
+the PCIe card) and the button of the device. Both need what `board` does: GPIO 502
+lets the display out of reset, and the module `i2c-gpio` makes bus 5. The button is
+key 431 of `gpio-keys` in our device tree. On an alpha board the display is on bus
+1, where the server does not look, so it stays dark.
 
 ## `/usr/lib/gluur/board`
 
@@ -43,9 +46,10 @@ board once, as upstream does.
 
 ## Others
 
-- `usb-gadget`: `/proc/cviusb/otg_role`; `restart_phy` rebinds `4340000.usb`.
 - `kmod`: loads the modules. `soph_mipi_rx` gets `lt_int=1` if it has that
   parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
+  `aic8800_bsp` gets `aic_fw_path` for two chips, by the numbers of the SDIO card in
+  `/sys/bus/sdio/devices`.
 - `fs`: grows the file system of partition 2 of `/dev/mmcblk0`, not the partition.
 - `data`: makes, formats and mounts partition 4.
 - `config`: mounts partition 3, and removes imported files from it.
@@ -55,8 +59,7 @@ board once, as upstream does.
 
 The stock image's `S02config` writes 3 to 0x0300116C and 5 to 0x0300118C (the
 other way round with `/boot/alpha`). These are pin selects of the video input.
-Our server sets all ten itself since commit 7dd9e38, **so an older server gets
-no picture on this system.** `S00pmu` and `S04fb` of the image are for other
+The server sets all ten itself. `S00pmu` and `S04fb` of the image are for other
 boards with the same chip.
 
 ## Why this is safe for the attached computer

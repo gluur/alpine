@@ -15,27 +15,11 @@ first_line() {
 }
 
 # Four hexadecimal digits that stay the same for this board, from the chip's
-# number. Upstream derives the MAC addresses, the hostname and the private
-# networks from the same digits. Empty if the number cannot be read.
+# number. Upstream derives the MAC address from the same digits. Empty if the
+# number cannot be read.
 uid_hash() {
 	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
 	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
-}
-
-# "10.a.b" from the two bytes of uid_hash; "swap" puts the second byte first.
-private_net() {
-	hash=$(uid_hash)
-	hash=${hash:-0102}
-	id2=$(printf '%d' "0x${hash%??}")
-	id3=$(printf '%d' "0x${hash#??}")
-	[ "$id2" != "$id3" ] || id2=$((id2 + 1))
-	[ "$id2" -lt 255 ] || id2=253
-	[ "$id3" -lt 255 ] || id3=254
-	if [ "${1:-}" = swap ]; then
-		echo "10.$id3.$id2"
-	else
-		echo "10.$id2.$id3"
-	fi
 }
 
 is_mac() {
@@ -58,26 +42,6 @@ module_has_parameter() { # file, parameter
 	grep -qF "parmtype=$2:" "$1" 2> /dev/null
 }
 
-# Does the server define the USB device itself? Only one can be connected.
-usb_by_server() {
-	(
-		usb_by_server=no
-		# shellcheck disable=SC1091
-		. /etc/conf.d/gluur
-		[ "$usb_by_server" = yes ]
-	) 2> /dev/null
-}
-
-# Is it the Rust server that runs? It manages the network itself.
-rust_server() {
-	(
-		gluur_server=go
-		# shellcheck disable=SC1091
-		. /etc/conf.d/gluur
-		[ "$gluur_server" = rust ]
-	) 2> /dev/null
-}
-
 # In sectors of 512 bytes: "start" or "size" of a disk or partition.
 sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 
@@ -87,9 +51,9 @@ is_root_device() {
 	[ "$dev" = "$(mountpoint -d "/" 2> /dev/null)" ]
 }
 
-# The node in /dev of a partition such as mmcblk0p4. The Go server can give a
-# whole partition to the attached computer as a USB disk, by that name. Without
-# the name it cannot; what is mounted stays.
+# The node in /dev of a partition such as mmcblk0p4. Without the name no
+# program can give the whole partition to the attached computer as a USB disk;
+# what is mounted stays.
 show_node() {
 	# shellcheck disable=SC2046 # major and minor
 	[ -b "/dev/$1" ] || mknod -m 600 "/dev/$1" b $(tr ':' ' ' < "/sys/class/block/$1/dev")
@@ -104,18 +68,6 @@ count_keys() {
 	lines=$(grep -vcE '^[[:space:]]*(#|$)' "$1")
 	[ "$lines" -gt 0 ] && [ "$(tr -d '\r' < "$1" | ssh-keygen -l -f - 2> /dev/null | wc -l)" -eq "$lines" ] || return 1
 	echo "$lines"
-}
-
-udhcpd_conf() { # interface, first three numbers of the network
-	cat <<EOF
-start $2.100
-end $2.200
-interface $1
-pidfile /var/run/udhcpd.$1.pid
-lease_file /var/lib/misc/udhcpd.$1.leases
-option subnet 255.255.255.0
-option lease 864000
-EOF
 }
 
 kill_pidfile() {

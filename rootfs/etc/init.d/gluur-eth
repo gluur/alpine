@@ -1,8 +1,8 @@
 #!/sbin/openrc-run
-description="Ethernet"
+description="Ethernet, if the server does not manage it"
 
 guard=/usr/lib/gluur/net-guard
-guard_pid=/run/gluur-net-guard.pid
+pid=/run/gluur-net-guard.pid
 
 depend() {
 	need gluur-fs gluur-identity
@@ -11,30 +11,17 @@ depend() {
 }
 
 start() {
-	# shellcheck disable=SC1091
-	. /usr/lib/gluur/common.sh
-	if rust_server; then
-		ebegin "Leaving Ethernet to the server, and watching it"
-		start-stop-daemon --start --background --make-pidfile --pidfile $guard_pid \
-			--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
-			--exec $guard -- run
-		eend $?
-		return
-	fi
-	ebegin "Starting Ethernet"
-	/usr/lib/gluur/eth start
+	ebegin "Leaving Ethernet to the server, and watching it"
+	start-stop-daemon --start --background --make-pidfile --pidfile $pid \
+		--stdout-logger "logger -t gluur" --stderr-logger "logger -t gluur" \
+		--exec $guard -- run
 	eend $?
 }
 
 stop() {
-	if [ -e $guard_pid ]; then
-		ebegin "Stopping the watch over the network"
-		start-stop-daemon --stop --pidfile $guard_pid
-		eend $?
-		$guard release
-		return 0
-	fi
-	ebegin "Stopping the DHCP client"
-	/usr/lib/gluur/eth stop
+	ebegin "Stopping the watch over the network"
+	start-stop-daemon --stop --pidfile $pid
 	eend $?
+	$guard release
+	return 0
 }

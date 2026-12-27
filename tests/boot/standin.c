@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Stands in for the server and kvm_system: notes how it was started and
-// stopped in /order.
+// Stands in for the server: notes in /order that it was started and stopped.
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 int main(int argc, char **argv)
 {
 	(void)argc;
 	const char *name = strrchr(argv[0], '/') + 1;
-	char cwd[256];
 	sigset_t set;
 	int sig;
 	sigemptyset(&set);
@@ -19,9 +15,8 @@ int main(int argc, char **argv)
 	sigaddset(&set, SIGTERM);
 	sigprocmask(SIG_BLOCK, &set, NULL);
 
-	const char *hw = getenv("KVM_SRTP_HW"), *qp = getenv("KVM_H264_MINQP");
 	FILE *f = fopen("/order", "a");
-	fprintf(f, "start %s cwd=%s hw=%s qp=%s\n", name, getcwd(cwd, sizeof cwd), hw ? hw : "", qp ? qp : "");
+	fprintf(f, "start %s\n", name);
 	fclose(f);
 	printf("hello from %s\n", name);
 	fflush(stdout);
