@@ -27,10 +27,17 @@ if [ -e /boot/no-hw-pins ] || ! mountpoint -q /boot; then
 	hands_off=1
 	echo "GPIO 503, 505 and 451 are not touched"
 fi
+# The NanoKVM Lite has no lines to the buttons of the host and no display.
+lite=0
+if marked_board > /dev/null; then
+	lite=1
+	echo "NanoKVM Lite: no power control and no display"
+fi
 untouched() {
-	[ $hands_off = 1 ] || return 1
 	case "$1" in
-	503 | 505 | 451 | 0x0300105C | 0x03001054) return 0 ;;
+	503 | 505 | 0x0300105C | 0x03001054) [ $((hands_off + lite)) != 0 ] ;;
+	451) [ $hands_off = 1 ] ;;
+	507) [ $lite = 1 ] ;; # the reset button of an alpha board
 	*) return 1 ;;
 	esac
 }
@@ -85,7 +92,7 @@ init_alpha() {
 	alpha_oled_pins
 	front_panel_pins
 	uart_pins
-	oled_on $ALPHA_OLED_RST
+	[ $lite = 1 ] || oled_on $ALPHA_OLED_RST
 	gpio_export $PWR_LED
 	gpio_export $ALPHA_HDD_LED
 	gpio_export $PWR_KEY
@@ -106,7 +113,7 @@ init_beta_pcie() {
 	pin 0x030010D4 0x0 # SDIO D2
 	pin 0x030010D0 0x0 # SDIO D3
 	uart_pins
-	oled_on $BETA_OLED_RST
+	[ $lite = 1 ] || oled_on $BETA_OLED_RST
 	gpio_export $PWR_LED
 	gpio_export $PWR_KEY
 	gpio_export $BETA_RST_KEY
@@ -117,7 +124,7 @@ init_beta_pcie() {
 	gpio_dir $PCIE_HDMI_RST out
 	gpio_set $PCIE_HDMI_RST 1
 	unload_i2c_gpio
-	load_i2c_gpio
+	[ $lite = 1 ] || load_i2c_gpio # only the display is on it
 }
 
 detect_hdmi() {

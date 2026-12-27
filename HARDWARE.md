@@ -80,6 +80,19 @@ Power and reset are never pressed at the start:
 
 Not measured: the levels at the connector, with our image or with the stock one.
 
+## NanoKVM Lite
+
+The Lite has the base hardware of the Cube, but no power control and no display.
+The detection says `beta` for both, so the image for the Lite says it: the builder
+writes `/etc/gluur-board` with the line `nanokvm-lite`. Any other text counts as no
+file. Then `board` leaves out:
+
+- GPIO 503 and 505 and their pin selects, and GPIO 507, the reset button of alpha boards;
+- the display: GPIO 502 or 371, and `i2c-gpio` with bus 5. While the type of the board
+  is not known, at the first start, the detection uses them all the same.
+
+451 and the rest are as on the Cube. `server-run` starts the server with `--board nanokvm-lite`.
+
 ## Without the sensitive pins
 
 For tests only. The images do not have this file.

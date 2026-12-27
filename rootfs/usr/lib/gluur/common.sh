@@ -80,3 +80,13 @@ kill_pidfile() {
 	kill "$(cat "$1")" 2> /dev/null || :
 	rm -f "$1"
 }
+
+# The board for which this image was made, if the hardware cannot tell: the
+# builder of the image writes the file. Anything else in it counts as no file.
+marked_board() {
+	[ -f /etc/gluur-board ] && [ ! -L /etc/gluur-board ] || return 1
+	case "$(cat /etc/gluur-board 2> /dev/null)" in
+	nanokvm-lite) echo nanokvm-lite ;;
+	*) return 1 ;;
+	esac
+}

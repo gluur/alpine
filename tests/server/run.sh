@@ -39,6 +39,17 @@ for type in alpha:cube beta:cube pcie:pcie; do
 	is "runs" "$(count)" 3
 	end "$type"
 done
+for mark in nanokvm-lite "" other "nanokvm-lite x"; do
+	for hw in beta pcie; do
+		echo $hw > /etc/kvm/hw
+		echo "$mark" > /etc/gluur-board
+		run; sleep 1
+		case "$mark $hw" in "nanokvm-lite $hw") want=nanokvm-lite ;; *beta) want=nanokvm-cube ;; *) want=nanokvm-pcie ;; esac
+		is "mark '$mark' on $hw" "$(cut -d ' ' -f 3 /runs)" $want
+		end "mark"
+	done
+done
+rm /etc/gluur-board
 printf 'gluur_usb_id=1234:abcd\ngluur_board=sim\ngluur_options="--fps 5"\n' > /var/lib/gluur/gluur.conf
 run; sleep 1
 is "own options" "$(sed 's/.*--versions //' /runs) $(cut -d ' ' -f 3 /runs)" "/var/lib/gluur/versions --usb-id 1234:abcd --images /data/images --fps 5 sim"
@@ -80,7 +91,7 @@ unshare -Urnmpf --kill-child sh -c '
 	mount -t proc proc "$1/proc" && ip link add eth0 type veth peer name peer0 && ip link set eth0 up || exit 1
 	exec chroot "$1" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh /test.sh' _ "$r" < /dev/null > "$work/log" 2>&1 || :
 [ -z "${VERBOSE:-}" ] || cat "$work/log"
-if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 28 ]; then
+if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 44 ]; then
 	cat "$work/log"
 	echo "FAIL: server-run and net-guard" >&2
 	exit 1

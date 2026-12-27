@@ -25,6 +25,7 @@ board() {
 		echo "$gluur_board"
 		return
 	fi
+	! marked_board || return 0
 	case $(first_line /etc/kvm/hw) in
 	alpha | beta) echo nanokvm-cube ;;
 	pcie) echo nanokvm-pcie ;;

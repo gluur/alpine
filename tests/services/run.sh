@@ -213,6 +213,47 @@ for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 done
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
+# The image for the NanoKVM Lite has a mark. The first runs with a Cube's detection still have to do.
+lite='gpio(503|505|507|502|371)/|export "(503|505|507|502|371)|0x0300105C|0x03001054|"insmod"'
+for case in "|beta|start" "|beta|re-init" "|pcie|start" "|alpha|start" "|alpha|re-init"; do
+	IFS='|' read -r devices hw action <<-EOF
+		$case
+	EOF
+	for side in a b; do
+		board_root "$devices" "$hw" ue
+		[ $side = a ] || echo nanokvm-lite > "$r/etc/gluur-board"
+		trace /usr/lib/gluur/board "$action" > "$work/$side"
+	done
+	grep -q 'gpio503' "$work/a" && grep -q '0x0300105C' "$work/a" || fail "Lite: nothing to compare with"
+	grep -vE "$lite" "$work/a" > "$work/want" || :
+	diff "$work/want" "$work/b" || fail "Lite: $case"
+	[ "$hw" = alpha ] || grep -q 'gpio451/value' "$work/b" || fail "Lite: $case: 451 has to be as on the Cube"
+done
+# Also while the board is not known yet
+for devices in "" "4-0x2c" "4-0x2b 4-0x44" "5-0x3c 4-0x2b" "1-0x3d"; do
+	for side in a b; do
+		board_root "$devices" "" ""
+		[ $side = a ] || echo nanokvm-lite > "$r/etc/gluur-board"
+		trace /usr/lib/gluur/board start > "$work/$side"
+		cat "$r"/etc/kvm/hw "$r"/etc/kvm/hdmi_version > "$work/found.$side" 2> /dev/null || :
+	done
+	! grep -E 'gpio(503|505|507)/|export "(503|505|507)|0x0300105C|0x03001054' "$work/b" || fail "Lite: a button is touched: $devices"
+	diff "$work/found.a" "$work/found.b" || fail "Lite: other findings: $devices"
+done
+# A mark that is damaged or not known changes nothing.
+for mark in "" nanokvm nanokvm-lit nanokvm-lite2 "nanokvm-lite x" "nanokvm-lite
+nanokvm-lite" "NanoKVM-Lite" link; do
+	for side in a b; do
+		board_root "" beta ue
+		if [ $side = a ]; then :
+		elif [ "$mark" = link ]; then echo nanokvm-lite > "$r/etc/x"; ln -s x "$r/etc/gluur-board"
+		else echo "$mark" > "$r/etc/gluur-board"; fi
+		trace /usr/lib/gluur/board start > "$work/$side"
+	done
+	same "a mark that is not known: $mark"
+done
+echo "ok: with the mark of the NanoKVM Lite, board leaves the buttons and the display alone and finds the same hardware; another mark counts as none"
+
 tracer=
 # --- file systems, with stand-ins for the programs that need a real card. images/nanokvm/tests of gluur/gluur does this for real.
 fs_root() { # partitions "name:start:size"

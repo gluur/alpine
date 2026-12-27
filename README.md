@@ -205,6 +205,14 @@ and the MAC address in it, no settings, keys or passwords. A start that stops
 before the system is mounted leaves nothing. Windows and macOS cannot read this
 partition; with Linux: `debugfs -R 'cat /log/start-0001.txt' /dev/sdX8`.
 
+## Images for one board
+
+`board` finds out whether it runs on a Cube or a PCIe card. A NanoKVM Lite looks
+like a Cube, so its image has the file `/etc/gluur-board` with the line
+`nanokvm-lite`, from the builder in `gluur/gluur`. The archive is the same. With this
+mark the server gets `--board nanokvm-lite`, and nothing touches the buttons of the
+host or the display, see `HARDWARE.md`.
+
 ## Flag files on the first partition
 
 None is needed for normal use.
