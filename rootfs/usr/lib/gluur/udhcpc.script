@@ -1,49 +1,73 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-only
-# Called by udhcpc for "eth". Unlike Alpine's script it writes through the link
-# /etc/resolv.conf instead of replacing it.
-. /usr/lib/gluur/common.sh
-LIB=/usr/lib/gluur
-: "${interface:?called by udhcpc}" "${ip:=}" "${mask:=}"
+# SPDX-License-Identifier: BSD-3-Clause
+# udhcpc.script EVENT   sets the network interface to what the DHCP client got.
+#
+# The values come in environment variables with fixed names.
+# shellcheck disable=SC2154
+set -f # the lists below are split at spaces, but are no file patterns
 
-metric=200
+METRIC=200
 
-routes() {
-	while ip -4 route del default dev "$interface" 2> /dev/null; do :; done
-	if [ -n "${staticroutes:-}" ]; then
-		# RFC 3442: with this option the router option is ignored.
-		# shellcheck disable=SC2086
-		set -- $staticroutes
-		while [ $# -ge 2 ]; do
-			[ "$2" = 0.0.0.0 ] || ip -4 route add "$1" via "$2" dev "$interface" metric $metric
-			shift 2
-		done
-	else
-		n=0
-		for gateway in ${router:-}; do
-			ip -4 route add default via "$gateway" dev "$interface" metric $((metric + n))
-			n=$((n + 1))
-		done
-	fi
+addresses() { ip -4 addr show dev "$interface" | awk '$1 == "inet" { print $2 }'; }
+
+# Removes all IPv4 addresses but this one
+keep_only() {
+	for old in $(addresses); do
+		[ "$old" = "$1" ] || ip -4 addr del "$old" dev "$interface"
+	done
 }
 
-case "${1:-}" in
+set_address() {
+	keep_only "$ip/$mask"
+	# Look only now: with an old address the kernel can also remove others of
+	# the same network.
+	addresses | grep -qxF "$ip/$mask" ||
+		ip -4 addr add "$ip/$mask" ${broadcast:+broadcast "$broadcast"} dev "$interface"
+}
+
+add_route() { # destination, router, metric
+	ip -4 route add "$1" via "$2" dev "$interface" metric "$3"
+}
+
+set_routes() {
+	# One for each call, until there is none
+	while ip -4 route del default dev "$interface" 2> /dev/null; do :; done
+
+	if [ -n "$staticroutes" ]; then
+		# shellcheck disable=SC2086 # a list
+		set -- $staticroutes
+		while [ $# -ge 2 ]; do
+			[ "$2" = 0.0.0.0 ] || add_route "$1" "$2" $METRIC
+			shift 2
+		done
+		return
+	fi
+
+	metric=$METRIC
+	for gateway in $router; do
+		add_route default "$gateway" $metric
+		metric=$((metric + 1))
+	done
+}
+
+name_servers() {
+	names=${search:-$domain}
+	[ -z "$names" ] || printf 'search %s\n' "$names"
+	for server in $dns; do
+		printf 'nameserver %s\n' "$server"
+	done
+}
+
+case ${1:-} in
 deconfig)
-	ip -4 addr flush dev "$interface"
-	ip link set "$interface" up
-	: | "$LIB/resolv"
+	keep_only ''
+	ip link set dev "$interface" up
+	/usr/lib/gluur/resolv < /dev/null
 	;;
 bound | renew)
-	if ! ip -4 addr show dev "$interface" | grep -qF " $ip/$mask "; then
-		ip -4 addr flush dev "$interface"
-		ip -4 addr add "$ip/$mask" ${broadcast:+broadcast "$broadcast"} dev "$interface"
-	fi
-	routes
-	{
-		names=${search:-${domain:-}}
-		[ -z "$names" ] || echo "search $names"
-		for server in ${dns:-}; do echo "nameserver $server"; done
-	} | "$LIB/resolv"
+	set_address
+	set_routes
+	name_servers | /usr/lib/gluur/resolv
 	;;
 esac
 exit 0
