@@ -1,0 +1,2 @@
+# The clock is saved there after this service has stopped. At the very end mount-ro makes it read-only.
+no_umounts=/var/lib/gluur
