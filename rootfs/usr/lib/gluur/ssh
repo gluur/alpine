@@ -44,7 +44,7 @@ start() {
 			rm -f "/boot/start_ssh_once"
 			sync
 			mount -o remount,ro /boot
-			: > "$ONCE"
+			wish_now > "$ONCE"
 		elif [ ! -e "$ONCE" ]; then
 			echo "SSH does not start"
 			return 0

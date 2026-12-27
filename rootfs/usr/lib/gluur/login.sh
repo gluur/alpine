@@ -9,6 +9,9 @@ SYSTEM=/run/gluur-system          # for root only
 RULES=$SYSTEM/rules ONCE=$SYSTEM/once
 [ -d $SYSTEM ] || mkdir -m 700 $SYSTEM
 
+# Which file "ssh" is there now: another one after each change of the server.
+wish_now() { stat -c '%i %Y' "$gluur_state/system/ssh" 2> /dev/null || echo none; }
+
 # SHA-512-crypt, with rounds enough to be slow and not so many that a login
 # never ends. Only builtins and standard input: other users can read arguments.
 is_hash() {

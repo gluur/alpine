@@ -6,8 +6,9 @@
 #
 # system-apply start   at the start of the system
 # system-apply now     after a change
-# system-apply serve   waits for "system-changed" and then does "now". init runs
-#                      it. What the server starts sees other mounts, and has to end with it.
+# system-apply serve   waits for "system-changed" and then does "now". What the
+#                      server starts becomes a child of the server, and sshd must not be one.
+#                      The service gluur-ssh starts it, and init does if it ends.
 . /usr/lib/gluur/common.sh
 # shellcheck source=rootfs/usr/lib/gluur/login.sh
 . /usr/lib/gluur/login.sh
@@ -93,6 +94,7 @@ set_ssh() {
 	running=no
 	! pidof sshd > /dev/null || running=yes
 	if /usr/lib/gluur/ssh wanted; then
+		rm -f $ONCE
 		if [ $running = no ]; then
 			/usr/lib/gluur/ssh start || return 1
 			say "SSH: on"
@@ -102,8 +104,8 @@ set_ssh() {
 		pidof sshd > /dev/null
 		return
 	fi
-	# Somebody started it for this time only, and nobody has said "off".
-	if [ $running = yes ] && [ -e $ONCE ] && [ ! -e "$FROM/ssh" ]; then
+	# Somebody started it for this time only, and nobody has said "off" since then.
+	if [ $running = yes ] && [ "$(cat $ONCE 2> /dev/null)" = "$(wish_now)" ]; then
 		return 0
 	fi
 	/usr/lib/gluur/ssh stop
@@ -114,6 +116,14 @@ set_ssh() {
 		# After "locked" that is what was asked for, after "on" it is not.
 		[ "$old" != "$hash" ]
 	fi
+}
+
+# The owner gave a key, but did not switch SSH on. The server takes a missing
+# file for "on" then.
+write_wish() {
+	[ ! -e "$FROM/ssh" ] && [ ! -L "$FROM/ssh" ] && [ -s "$FROM/authorized_keys" ] || return 0
+	! count_keys /boot/authorized_keys > /dev/null || return 0
+	echo off > "$FROM/ssh.new" && sync && mv "$FROM/ssh.new" "$FROM/ssh"
 }
 
 one_at_a_time() {
@@ -131,6 +141,7 @@ start)
 	one_at_a_time || exit 1
 	status=0
 	set_password || status=1
+	write_wish || status=1
 	/usr/lib/gluur/ssh start 9>&- || status=1
 	exit $status
 	;;
@@ -143,11 +154,14 @@ now)
 	exit $status
 	;;
 serve)
+	# Only one; another one waits until it ends.
+	exec 6> $SYSTEM/serve-lock
+	flock 6
 	[ -p $SYSTEM/ask ] || { rm -f $SYSTEM/ask; mkfifo $SYSTEM/ask; }
 	# Open for both, so that it stays open.
 	exec 8<> $SYSTEM/ask
 	while read -r id <&8; do
-		timeout -k 2 22 "$0" now < /dev/null > /dev/null 2>&1 8>&-
+		timeout -k 2 22 "$0" now < /dev/null > /dev/null 2>&1 8>&- 6>&-
 		echo "$id $?" > $SYSTEM/answer.new && mv $SYSTEM/answer.new $SYSTEM/answer
 	done
 	;;

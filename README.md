@@ -68,9 +68,10 @@ Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
 `/usr/lib/gluur/system-changed` applies both files and returns 0 if that worked.
-The server runs it after a change. It hands the work to `system-apply serve`,
-which init runs, because the server has mounts of its own that `sshd` must not
-get. `system-apply start` does the same at each start, before SSH.
+The server runs it after a change, and once when it starts. It hands the work to
+`system-apply serve`, which `gluur-ssh` and init start, because programs that the
+server starts become children of the server, and `sshd` must outlive it.
+`system-apply start` does the same at each start of the system, before SSH.
 
 - `/etc/shadow` is a link to `/run/gluur-shadow`. `system-apply` makes it from
   `/usr/share/gluur/shadow`, in which all accounts are locked. If that fails, no
@@ -84,7 +85,10 @@ get. `system-apply start` does the same at each start, before SSH.
   `/etc/ssh/sshd_config`, but not of these rules, except for its `Match` blocks.
 - The host keys are made when SSH starts for the first time, in
   `/var/lib/gluur/ssh`: Ed25519 and ECDSA.
-- `/boot/start_ssh_once` starts SSH for one start of the device.
+- `/boot/start_ssh_once` starts SSH for one start of the device, or until somebody
+  switches it on or off.
+- If there is an `authorized_keys` from the configuration partition but no file
+  `ssh`, `system-apply start` writes `off`: a key alone does not switch SSH on.
 
 `gluur_system` in `/etc/conf.d/gluur` is the folder of these files. If it is
 empty, the server gets neither `--system-settings` nor `--system-changed`. A

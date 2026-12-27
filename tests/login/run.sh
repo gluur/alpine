@@ -263,6 +263,26 @@ yes_ with_password "$P1"
 wish off
 gives 0 changed
 ! sshd_of_root || fail "$step: off"
+# The same when the file says "off" from before: the server runs the program at each start.
+: > "$r/boot/start_ssh_once"
+in_root /usr/lib/gluur/ssh start
+gives 0 changed
+gives 0 changed
+sshd_of_root || fail "$step: the file from before turns it off"
+wish on; gives 0 changed; sshd_of_root || fail "$step: on"
+wish off; gives 0 changed; ! sshd_of_root || fail "$step: off after on"
+
+step="a key from the configuration partition alone"
+rm "$S/ssh"
+cp "$work/key.pub" "$S/authorized_keys"
+again
+! sshd_of_root && [ "$(cat "$S/ssh")" = off ] || fail "$step"
+step="a key in the image"
+rm "$S/ssh"
+cp "$work/key.pub" "$r/boot/authorized_keys"
+again
+sshd_of_root && [ ! -e "$S/ssh" ] || fail "$step"
+rm "$S/authorized_keys" "$r/boot/authorized_keys"
 
 step="the server has other mounts"
 wish on

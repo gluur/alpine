@@ -11,6 +11,10 @@ start() {
 	ebegin "Starting SSH"
 	/usr/lib/gluur/system-apply start
 	eend $?
+	# The server asks for changes, and it starts before init gets to its own one.
+	[ -p /run/gluur-system/ask ] ||
+		start-stop-daemon --start --background --exec /usr/lib/gluur/system-apply -- serve
+	return 0
 }
 
 stop() {
