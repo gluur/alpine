@@ -76,7 +76,11 @@ late() { # title
 	rm -f $RUN/log
 }
 
-[ ! -e "$LOST" ] || { echo "no log, nothing can be stored" >&2; exit 0; }
+if [ -e "$LOST" ]; then
+	echo "no log, nothing can be stored" >&2
+	[ "${1:-}" != late ] || { mkdir -p $RUN && : > $RUN/started; }
+	exit 0
+fi
 case "${1:-}" in
 early) early ;;
 late)
