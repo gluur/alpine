@@ -359,21 +359,27 @@ cat > "$r/usr/sbin/avahi-daemon" <<-'EOF'
 		: > /avahi
 		name=$(sed -n 's/^host-name=//p' "$2")
 		echo "asked for $name" >> /names
+		[ ! -e /address ] || echo "Registering new address record for 192.0.2.7 on eth0.IPv4." >&2
 		echo "Server startup complete. Host name is $name.local. Local service cookie is 1." >&2
 		if [ "$name" = gluur ] && [ -e /taken ]; then
 			sleep 0.5
+			echo "Withdrawing address record for 192.0.2.7 on eth0." >&2
 			echo "Host name conflict, retrying with gluur-2" >&2
+			sleep 0.5
+			[ ! -e /address ] || echo "Registering new address record for 192.0.2.7 on eth0.IPv4." >&2
 			echo "Server startup complete. Host name is gluur-2.local. Local service cookie is 1." >&2
 		fi
-		while [ -e /avahi ]; do sleep 0.2; done
+		while [ -e /avahi ]; do
+			[ ! -e /say ] || { cat /say >&2; rm /say; }
+			sleep 0.2
+		done
 		;;
 	esac
 EOF
 chmod 755 "$r/usr/sbin/avahi-daemon"
 printf '#!/bin/sh\necho "$*" >> /said\n' > "$r/stubs/logger"
-printf '#!/bin/sh\n[ ! -e /address ] || echo "    inet 192.0.2.7/24"\n' > "$r/stubs/ip"
 printf '#!/bin/sh\necho own-name\n' > "$r/stubs/hostname"
-chmod 755 "$r/stubs/logger" "$r/stubs/ip" "$r/stubs/hostname"
+chmod 755 "$r/stubs/logger" "$r/stubs/hostname"
 stored=$r/var/lib/gluur/mdns-name
 mdns() { # seconds
 	rm -f "$r/names" "$r/said"
@@ -402,6 +408,41 @@ grep -qx 'enable-dbus=no' "$r/conf" || fail "mdns: D-Bus"
 sed -i 's/^gluur_listen=.*/gluur_listen=[::]:443/' "$r/etc/conf.d/gluur"
 mdns 1
 grep -qx 'use-ipv6=yes' "$r/conf" || fail "mdns: IPv6"
+# --- the file with the name, for the display
+rm -f "$stored" "$r/taken"
+sed -i 's/^gluur_listen=.*/gluur_listen=0.0.0.0:443/' "$r/etc/conf.d/gluur"
+cat > "$r/names.sh" <<-'EOF'
+	now() { sleep "${2:-1}"; echo "$1: $(cat /run/gluur-name 2>&1 | sed 's/.*No such file.*/none/') $(ls /run/gluur-name.new 2> /dev/null)"; }
+	say() { echo "$*" > /say; }
+	/usr/lib/gluur/mdns start; now start
+	say "Registering new address record for fe80::1 on eth0.*."; now "a second address"
+	say "Withdrawing address record for 192.0.2.7 on eth0."; now "one left"
+	say "Withdrawing address record for fe80::1 on eth0."; now "no address"
+	say "Registering new address record for 192.0.2.70 on eth0.IPv4."; now "address again"
+	say "Host name conflict, retrying with gluur-7"; now conflict
+	say "Server startup complete. Host name is gluur-7.local. Local service cookie is 2."; now "another name"
+	/usr/lib/gluur/mdns stop; now stopped
+	/usr/lib/gluur/mdns start; now "started again"
+	pkill -9 -f 'avahi-daemon -f'; now killed
+EOF
+printf '192.0.2.7\n' > "$r/address"
+in_root_proc sh /names.sh > "$work/b" 2> "$work/log" || :
+cat > "$work/a" <<-'EOF'
+	start: gluur.local
+	a second address: gluur.local
+	one left: gluur.local
+	no address: none
+	address again: gluur.local
+	conflict: none
+	another name: gluur-7.local
+	stopped: none
+	started again: gluur.local
+	killed: none
+EOF
+sed -i 's/ *$//' "$work/b"
+same "mdns: the file with the name"
+[ "$(stat -c %a "$r/run")" != 777 ] || fail "mdns: who may write the name"
+echo "ok: mdns: /run/gluur-name has the name while it is announced, also after a conflict; not without an address, stopped or killed"
 echo "ok: mdns: gluur, or the next free name, which stays; the name of the owner; IPv6 only if the server has it"
 
 # --- /boot/no-wifi: no driver is loaded

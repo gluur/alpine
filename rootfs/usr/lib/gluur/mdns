@@ -10,7 +10,7 @@
 avahi=/usr/sbin/avahi-daemon
 SETTINGS=/etc/avahi/avahi-daemon.conf
 CONF=/run/gluur-avahi.conf
-NOW=/run/gluur-mdns-name
+NAME=/run/gluur-name # the complete name that is announced now, for the display
 STORED=/var/lib/gluur/mdns-name
 STEP=30 # seconds between two looks at the name
 gluur_listen=
@@ -47,39 +47,67 @@ settings() { # name
 		$0 == "[publish]" && four == "yes" { print "publish-aaaa-on-ipv4=no" }' $SETTINGS > $CONF
 }
 
-# What avahi says goes to the system log; the name also to $NOW.
+# What avahi says goes to the system log. The name goes to $NAME, as long as it
+# is announced: not before avahi knows that nobody else has it, and only while
+# there is an address with it. When avahi ends, however that happens, so does
+# this loop.
 listen() {
+	name='' addresses=' '
 	while read -r line; do
-		logger -t avahi-daemon "$line"
-		case "$line" in *"Host name is "*.local*)
+		case "$line" in
+		*"Host name conflict"*) name='' ;;
+		*"Host name is "*.local*)
 			name=${line#*Host name is }
-			put "${name%%.local*}" $NOW
+			name=${name%%.local*}.local
+			;;
+		*"Registering new address record for "*)
+			line_address=${line#*address record for }
+			addresses="$addresses${line_address%% *} "
+			;;
+		*"Withdrawing address record for "*)
+			line_address=${line#*address record for }
+			line_address=${line_address%% *}
+			case "$addresses" in *" $line_address "*)
+				addresses="${addresses%%" $line_address "*} ${addresses#*" $line_address "}"
+				;;
+			esac
 			;;
 		esac
+		show
+		logger -t avahi-daemon "$line"
 	done
+	rm -f $NAME
 }
 
-# Only the first name, when it was the same for a while with an address. Later
+show() {
+	if [ -z "$name" ] || [ "$addresses" = ' ' ]; then
+		rm -f $NAME
+	elif [ "$(first_line $NAME)" != "$name" ]; then
+		put "$name" $NAME.new && mv $NAME.new $NAME
+	fi
+}
+
+# Only the first name, when it was announced for a while. Later
 # changes are not stored: some routers repeat what a device says, and it would
 # get a higher number again and again.
 remember() {
 	last=
 	while [ ! -s $STORED ] && [ -e $CONF ]; do
 		sleep $STEP
-		name=$(first_line $NOW)
+		name=$(first_line $NAME)
+		name=${name%.local}
 		if ours "$name" && [ "$name" = "$last" ]; then
 			put "$name" $STORED.new && sync && mv $STORED.new $STORED && sync
 			return
 		fi
-		last=
-		! ip -4 addr show scope global | grep -q inet || last=$name
+		last=$name
 	done
 }
 
 case "${1:-}" in
 start)
 	! $avahi -c 2> /dev/null || exit 0
-	rm -f $NOW
+	rm -f $NAME
 	settings "$(wanted)"
 	($avahi -f $CONF 2>&1 | listen) < /dev/null > /dev/null 2>&1 &
 	owners_name || remember < /dev/null > /dev/null 2>&1 &

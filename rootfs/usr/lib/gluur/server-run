@@ -53,7 +53,7 @@ while [ $ending = no ]; do
 	elif ! name=$(board); then
 		echo "server: not started, the type of this board is not known"
 	else
-		set -- run --board "$name" --state "$gluur_state" --listen "$gluur_listen" --network on
+		set -- run --board "$name" --state "$gluur_state" --listen "$gluur_listen" --network on --name-file /run/gluur-name
 		[ -z "$gluur_versions" ] || set -- "$@" --versions "$gluur_versions"
 		[ -z "$gluur_usb_id" ] || set -- "$@" --usb-id "$gluur_usb_id"
 		# Always this folder: without the partition nothing can be made in it, and

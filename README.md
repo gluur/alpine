@@ -144,6 +144,8 @@ Two ways, without the display or SSH:
   that name, avahi takes `gluur-2.local`, then `gluur-3.local`. The device stores its
   first name in `/var/lib/gluur/mdns-name`, so that two devices do not change places.
   Delete that file to begin again.
+  `/run/gluur-name` has the complete name as long as it is announced, such as
+  `gluur-2.local`; the server shows it on the display.
 - **`gluur-1a2b`** in the router's list of devices. The four digits come from the chip's number.
 
 A `hostname` that the owner chose takes the place of both. mDNS does not go
