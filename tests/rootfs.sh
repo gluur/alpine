@@ -39,6 +39,17 @@ for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106 look:
 	tar -xzOf "$work/a.tar.gz" ./usr/share/gluur/shadow | grep -q "^$name:!:" || fail "$name is not locked"
 done
 
+! tar -xzOf "$work/a.tar.gz" ./usr/lib/sysctl.d/00-alpine.conf | grep -q bpf || fail "a setting for bpf(), which the kernels do not have"
+
+tar -tvzf "$work/a.tar.gz" ./etc/profile.d/gluur-prompt.sh | grep -q '^-rw-r--r-- ' || fail "the prompt: mode"
+for f in motd issue; do
+	tar -xzOf "$work/a.tar.gz" "./etc/$f" > "$work/text"
+	! grep -qi 'welcome to alpine\|setup-alpine' "$work/text" || fail "/etc/$f is Alpine's"
+	grep -qi gluur "$work/text" || fail "/etc/$f does not say gluur"
+	! LC_ALL=C grep -q '[^ -~]' "$work/text" || fail "/etc/$f: not only ASCII"
+	tar -tvzf "$work/a.tar.gz" "./etc/$f" | grep -q '^-rw-r--r-- ' || fail "/etc/$f: mode"
+done
+
 v=$work/vendor
 mkdir -p "$v/ko/3rd" "$v/modules/5.10.0-test/extra" "$v/fw_vcodec" "$v/firmware/x"
 ! build --vendor "$v" "$work/c.tar.gz" || fail "empty vendor directory accepted"

@@ -1,0 +1,15 @@
+
+                .--------------------.
+               /   .--.        .--.   \
+              |   '    '      '    '   |
+              |  |   (@)|    |   (@)|  |
+      .-.-.-. |  |      |    |      |  | .-.-.-.
+ _____| | | |_|__|______|____|______|__|_| | | |_____
+      '-'-'-'           g l u u r        '-'-'-'
+
+ Settings and updates are in the web page of this device.
+ The system is read-only. Files that you add or change stay
+ only in /var/lib/gluur and /data.
+
+ Help: https://gluur.github.io       Based on Alpine Linux.
+

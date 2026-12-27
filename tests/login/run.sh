@@ -33,13 +33,15 @@ logs() { cat "$r/log" "$work/said"; }
 
 mkdir -p "$r/stubs" "$r/dev/pts" "$r/run" "$r/var/empty" "$S"
 (umask 077 && mkdir -p "$r/var/lib/gluur/ssh")
-for d in null zero random urandom ptmx tty; do : > "$r/dev/$d"; mount --bind "/dev/$d" "$r/dev/$d"; done
+for d in null zero random urandom tty; do : > "$r/dev/$d"; mount --bind "/dev/$d" "$r/dev/$d"; done
 mount -t proc proc /proc
 mount -t proc proc "$r/proc"
-mount -t devpts devpts "$r/dev/pts" 2> /dev/null || mount --bind /dev/pts "$r/dev/pts"
+mount -t devpts -o newinstance,ptmxmode=0666,mode=620 devpts "$r/dev/pts"
+ln -s pts/ptmx "$r/dev/ptmx"
 ip link set lo up
 # There is only one user and one group.
 sed -i 's/^sshd:x:[0-9]*:[0-9]*:/sshd:x:0:0:/' "$r/etc/passwd"
+sed -i 's/^tty:x:[0-9]*:/tty:x:0:/' "$r/etc/group"
 printf '#!/bin/sh\necho "$*" >> /chown\n' > "$r/stubs/chown"
 printf '#!/bin/sh\nexit 0\n' > "$r/stubs/mount"
 chmod 755 "$r"/stubs/*
@@ -65,7 +67,7 @@ login() { # user, more options for ssh; each time from another address
 	from=$(($(cat "$work/from") + 1))
 	echo $from > "$work/from"
 	SSH_ASKPASS=$work/askpass SSH_ASKPASS_REQUIRE=force DISPLAY=x timeout 30 ssh -F /dev/null -b "127.1.$((from / 200)).$((from % 200 + 1))" \
-		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "$@" "$who@127.0.0.1" "${command:-echo in}" 2> "$work/ssh-said"
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "$@" "$who@127.0.0.1" "${command-echo in}" 2> "$work/ssh-said"
 }
 with_password() { # password, user
 	printf '%s\n' "$1" > "$work/password"
@@ -132,6 +134,34 @@ step="key and password"
 cp "$work/key.pub" "$r/var/lib/gluur/ssh/authorized_keys"
 yes_ with_key
 yes_ with_password "$P1"
+
+step="welcome and prompt"
+key_only="-i $work/key -o IdentitiesOnly=yes -o PasswordAuthentication=no"
+session() { # TERM
+	# shellcheck disable=SC2086
+	printf 'exit\n' | TERM=$1 command='' login root -tt $key_only | tr -d '\r' > "$work/seen"
+}
+for t in xterm-256color:'38;5;16;48;5;220m' xterm:'30;43m' vt100: dumb: '':; do
+	session "${t%%:*}" || fail "$step: TERM=${t%%:*}: $(cat "$work/ssh-said")"
+	grep -qF "$(sed -n '/@/p' "$r/etc/motd" | head -n 1)" "$work/seen" || fail "$step: no welcome with TERM=${t%%:*}: $(cat -v "$work/seen" "$work/ssh-said")"
+	if [ -n "${t#*:}" ]; then
+		grep -qF "${t#*:}" "$work/seen" || fail "$step: no colour with TERM=${t%%:*}: $(cat -v "$work/seen")"
+	else
+		! grep -q "$(printf '\033')\[[0-9;]*m" "$work/seen" && grep -qF ':~# ' "$work/seen" || fail "$step: TERM=${t%%:*}: $(cat -v "$work/seen")"
+	fi
+done
+[ "$(TERM=xterm-256color command='echo in' with_key 2>&1)" = in ] && [ ! -s "$work/ssh-said" ] || fail "$step: a command says more"
+echo content > "$work/file"
+for how in scp sftp; do
+	name=/tmp/$how
+	# shellcheck disable=SC2086
+	case $how in
+	sftp) echo "put $work/file $name" | TERM=xterm-256color sftp -q -b - -F /dev/null $key_only -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 ;;
+	*) TERM=xterm-256color scp -q -F /dev/null $key_only -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$work/file" "root@127.0.0.1:$name" ;;
+	esac > "$work/seen" 2>&1 || fail "$step: $how: $(cat "$work/seen")"
+	! grep -qv '^sftp> put' "$work/seen" && cmp -s "$work/file" "$r$name" || fail "$step: $how: $(cat "$work/seen")"
+done
+echo "ok: a login shows the welcome text, and the prompt has colour where the terminal has it; a command, scp and sftp get nothing extra"
 
 step="another password"
 open_session

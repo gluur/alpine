@@ -184,6 +184,11 @@ port 443, with IPv4 and IPv6. All other users are not limited. It makes one
 nftables table, `inet gluur`; the kernel needs `NF_TABLES_INET` for that, and no
 package is needed.
 
+## Login text
+
+`/etc/motd` is shown after a login over SSH, `/etc/issue` before one on the serial line, where nobody can log in. Both are
+plain ASCII. `/etc/profile.d/gluur-prompt.sh` makes the prompt: the name of the device in black on yellow, or plain in a terminal without colour.
+
 ## Finding the device
 
 Two ways, without the display or SSH:
@@ -198,7 +203,8 @@ Two ways, without the display or SSH:
 
 A `hostname` that the owner chose takes the place of both. mDNS does not go
 through routers, and some guest networks and older phones do not have it. The IPv6
-address is announced only if the server listens on IPv6.
+address is announced too, also if the server listens only on IPv4: programs that ask for both
+addresses would wait 5 seconds for the missing answer. A connection to it is then refused at once.
 
 ## Start log
 

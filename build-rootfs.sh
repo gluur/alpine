@@ -168,6 +168,8 @@ if [ -n "$vendor" ]; then
 fi
 
 rm -f "$root/var/log/apk.log"
+# The kernels of our boards have no bpf(), so this setting is an error at each start.
+sed -i '/^# Disable unprivileged use of the bpf(2)/,/^kernel\.unprivileged_bpf_disabled/d' "$root/usr/lib/sysctl.d/00-alpine.conf"
 rm -rf "$root"/var/cache/apk/*
 # Nothing secret: no host key, no login for root, no Wi-Fi network.
 for f in "$root"/etc/ssh/ssh_host_* "$root/root/.ssh" "$root"/var/lib/gluur/* "$root/etc/wpa_supplicant.conf"; do
