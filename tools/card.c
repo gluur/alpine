@@ -7,6 +7,7 @@
 //   gluur-card guard                     see guard() below
 //
 // The format of the mark: images/nanokvm/mark.py in gluur/gluur.
+#define _GNU_SOURCE // O_DIRECT
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/blkpg.h>
@@ -44,13 +45,18 @@ static void die(const char *what)
 	exit(2);
 }
 
-// From the card itself and not from memory
+// From the card itself and not from memory. The kernel of the board has no posix_fadvise(). A plain file, for tests, may not know O_DIRECT.
 static int read_sector(int fd, uint32_t sector, unsigned char *to)
 {
 	static unsigned char buffer[4096] __attribute__((aligned(4096)));
 	off_t at = (off_t)sector * SECTOR, page = at & ~(off_t)4095;
-	posix_fadvise(fd, page, 4096, POSIX_FADV_DONTNEED);
-	if (pread(fd, buffer, sizeof buffer, page) != (ssize_t)sizeof buffer)
+	int flags = fcntl(fd, F_GETFL), direct = flags >= 0 && fcntl(fd, F_SETFL, flags | O_DIRECT) == 0;
+	ssize_t got = pread(fd, buffer, sizeof buffer, page);
+	if (direct && fcntl(fd, F_SETFL, flags) != 0)
+		return -1;
+	if (got < 0 && errno == EINVAL && direct)
+		got = pread(fd, buffer, sizeof buffer, page);
+	if (got != (ssize_t)sizeof buffer)
 		return -1;
 	memcpy(to, buffer + (at - page), SECTOR);
 	return 0;
