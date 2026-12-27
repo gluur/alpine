@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# Random numbers from one start for the next one. The boards have no hardware
+# source with a driver, so without them a start waits until the kernel has
+# collected enough, which takes up to 40 seconds.
+#
+#   load     directly after the partition is mounted, before anything makes keys
+#   later    once the kernel has enough: stores numbers that count at the next start
+#
+# seedrng stores a seed that counts only if the kernel has enough at that time,
+# and deletes the old one before it uses it. So the first start of a new card
+# waits, and nothing here makes the wait shorter than that.
+. /usr/lib/gluur/common.sh
+DIR=/var/lib/gluur/seedrng
+SEEDRNG=/usr/libexec/rc/sbin/seedrng
+
+[ ! -e "$LOST" ] || exit 0 # it would be gone
+case "${1:-}" in
+load) $SEEDRNG --seed-dir $DIR ;;
+later)
+	[ ! -s $DIR/seed.credit ] || exit 0
+	head -c 1 /dev/random > /dev/null && $SEEDRNG --seed-dir $DIR
+	;;
+*)
+	echo "usage: $0 load|later" >&2
+	exit 2
+	;;
+esac

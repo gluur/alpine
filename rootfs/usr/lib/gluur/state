@@ -58,6 +58,8 @@ start() {
 		status=1
 	fi
 	(umask 022 && cd $DIR && mkdir -p state versions board log misc seedrng && mkdir -p -m 700 ssh)
+	# Before anything makes keys
+	/usr/lib/gluur/seed load || say "no random numbers from the last start"
 	# Before "identity" knows the name
 	[ -e /run/gluur-hosts ] || printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n' > /run/gluur-hosts
 	return $status

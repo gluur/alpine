@@ -100,6 +100,7 @@ empty. A server that does not know an option needs an empty setting.
 | Runlevel | Service | Script | Replaces |
 |---|---|---|---|
 | sysinit | `gluur-state` | `state` | |
+| boot | `gluur-seed` | `seed later`; `state` runs `seed load` | |
 | boot | `gluur-firewall` | `/sbin/gluur-firewall` | |
 | boot | `gluur-fs` | `fs` | S01fs, parts of S02config |
 | boot | `gluur-bootlog-early` | `bootlog early`, `bootlog wait` | |

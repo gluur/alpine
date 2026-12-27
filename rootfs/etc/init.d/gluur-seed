@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
+description="Random numbers for the next start"
+
+depend() {
+	need gluur-state
+}
+
+start() {
+	ebegin "Storing random numbers for the next start"
+	setsid /usr/lib/gluur/seed later < /dev/null > /dev/null 2>&1 &
+	eend 0
+}

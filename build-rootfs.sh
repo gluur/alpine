@@ -108,6 +108,8 @@ chmod 755 "$root"/etc/init.d/gluur* "$root"/usr/lib/gluur/*
 # There is no D-Bus daemon.
 sed -i 's/^#*enable-dbus=.*/enable-dbus=no/' "$root/etc/avahi/avahi-daemon.conf"
 grep -q '^enable-dbus=no' "$root/etc/avahi/avahi-daemon.conf" || die "avahi: enable-dbus not set"
+# Our service is gluur-ssh. OpenRC reads all services at each start, and for this one it starts sshd, which waits for random numbers.
+rm "$root/etc/init.d/sshd" "$root/etc/conf.d/sshd"
 # It would announce SSH, which is normally off.
 rm "$root"/etc/avahi/services/*ssh.service
 printf '%s\n' "$MIRROR/v${VERSION%.*}/main" "$MIRROR/v${VERSION%.*}/community" > "$root/etc/apk/repositories"
@@ -150,7 +152,7 @@ runlevel() { # runlevel, services
 	done
 }
 runlevel sysinit devfs sysfs dmesg gluur-state
-runlevel boot root localmount bootmisc hostname swclock sysctl seedrng loopback syslog klogd \
+runlevel boot root localmount bootmisc hostname swclock sysctl gluur-seed loopback syslog klogd \
 	gluur-firewall gluur-fs gluur-bootlog-early gluur-config gluur-kmod gluur-identity gluur-board
 runlevel default gluur-eth gluur-ssh gluur-data gluur gluur-wifi gluur-mdns ntpd gluur-bootlog
 runlevel shutdown killprocs mount-ro
