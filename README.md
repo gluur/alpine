@@ -61,7 +61,7 @@ the configuration partition write them:
 
 | File | Contents |
 |---|---|
-| `ssh` | `on` or `off`. Without this file SSH is on if `/boot/authorized_keys` has a key |
+| `ssh` | `on` or `off`. Without this file SSH is on if there is a key, in `/boot/authorized_keys` or in the `authorized_keys` next to it. With `off` it stays off, also if there are keys |
 | `root-password` | One line: a SHA-512-crypt hash with 100000 to 999999 rounds and 16 characters of salt, or `!` for no password. Owner root, mode 0600 |
 
 Anything else in `root-password`, a link, another mode or no file means: no
@@ -87,12 +87,13 @@ server starts become children of the server, and `sshd` must outlive it.
   `/var/lib/gluur/ssh`: Ed25519 and ECDSA.
 - `/boot/start_ssh_once` starts SSH for one start of the device, or until somebody
   switches it on or off.
-- If there is an `authorized_keys` from the configuration partition but no file
-  `ssh`, `system-apply start` writes `off`: a key alone does not switch SSH on.
 
 `gluur_system` in `/etc/conf.d/gluur` is the folder of these files. If it is
-empty, the server gets neither `--system-settings` nor `--system-changed`. A
-server that does not know these options needs that.
+empty, the server gets neither `--system-settings` nor `--system-changed`.
+`gluur_system_keys` is the file with the keys in the image, `/boot/authorized_keys`;
+it may be missing. The server gets it with `--system-keys`, so that the page says
+whether SSH is on while nobody has chosen. It is left out if one of the two is
+empty. A server that does not know an option needs an empty setting.
 
 ## Services
 

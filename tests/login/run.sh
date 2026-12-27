@@ -272,17 +272,34 @@ sshd_of_root || fail "$step: the file from before turns it off"
 wish on; gives 0 changed; sshd_of_root || fail "$step: on"
 wish off; gives 0 changed; ! sshd_of_root || fail "$step: off after on"
 
-step="a key from the configuration partition alone"
-rm "$S/ssh"
-cp "$work/key.pub" "$S/authorized_keys"
-again
-! sshd_of_root && [ "$(cat "$S/ssh")" = off ] || fail "$step"
-step="a key in the image"
-rm "$S/ssh"
-cp "$work/key.pub" "$r/boot/authorized_keys"
-again
-sshd_of_root && [ ! -e "$S/ssh" ] || fail "$step"
-rm "$S/authorized_keys" "$r/boot/authorized_keys"
+# Nobody has chosen: a key means on, wherever it is from. A choice counts, also after a start.
+for from in "$S/authorized_keys" "$r/boot/authorized_keys"; do
+	step="no choice, no key"
+	rm -f "$S/ssh" "$S/authorized_keys" "$r/boot/authorized_keys"
+	again
+	! sshd_of_root || fail "$step"
+	step="no choice, a key in ${from#"$r"}"
+	: > "$from"
+	again
+	! sshd_of_root || fail "$step: the file is empty"
+	cp "$work/key.pub" "$from"
+	again
+	sshd_of_root && [ ! -e "$S/ssh" ] || fail "$step"
+	yes_ with_key
+	gives 0 changed
+	sshd_of_root || fail "$step: off after the start of the server"
+	wish off
+	gives 0 changed
+	! sshd_of_root || fail "$step: off"
+	again
+	gives 0 changed
+	! sshd_of_root || fail "$step: off, and on after a start"
+	wish on
+	again
+	yes_ with_key
+done
+rm -f "$S/ssh" "$S/authorized_keys" "$r/boot/authorized_keys"
+echo "ok: without a choice SSH is on if there is a key, in the image or from the owner; off stays off, with a key too"
 
 step="the server has other mounts"
 wish on

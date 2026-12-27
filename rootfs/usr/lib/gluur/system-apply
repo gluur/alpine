@@ -118,14 +118,6 @@ set_ssh() {
 	fi
 }
 
-# The owner gave a key, but did not switch SSH on. The server takes a missing
-# file for "on" then.
-write_wish() {
-	[ ! -e "$FROM/ssh" ] && [ ! -L "$FROM/ssh" ] && [ -s "$FROM/authorized_keys" ] || return 0
-	! count_keys /boot/authorized_keys > /dev/null || return 0
-	echo off > "$FROM/ssh.new" && sync && mv "$FROM/ssh.new" "$FROM/ssh"
-}
-
 one_at_a_time() {
 	exec 9> $SYSTEM/lock
 	tries=0
@@ -141,7 +133,6 @@ start)
 	one_at_a_time || exit 1
 	status=0
 	set_password || status=1
-	write_wish || status=1
 	/usr/lib/gluur/ssh start 9>&- || status=1
 	exit $status
 	;;

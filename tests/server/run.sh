@@ -35,7 +35,7 @@ end "no board"
 for type in alpha:cube beta:cube pcie:pcie; do
 	echo "${type%:*}" > /etc/kvm/hw
 	run; sleep 1
-	is "options for $type" "$(cat /runs)" "run --board nanokvm-${type#*:} --state /var/lib/gluur/state --listen 0.0.0.0:443 --network on --name-file /run/gluur-name --system-settings /var/lib/gluur/state/system --system-changed /usr/lib/gluur/system-changed --versions /var/lib/gluur/versions --images /data/images"
+	is "options for $type" "$(cat /runs)" "run --board nanokvm-${type#*:} --state /var/lib/gluur/state --listen 0.0.0.0:443 --network on --name-file /run/gluur-name --system-settings /var/lib/gluur/state/system --system-changed /usr/lib/gluur/system-changed --system-keys /boot/authorized_keys --versions /var/lib/gluur/versions --images /data/images"
 	is "runs" "$(count)" 3
 	end "$type"
 done
@@ -53,6 +53,16 @@ rm /etc/gluur-board
 printf 'gluur_usb_id=1234:abcd\ngluur_board=sim\ngluur_options="--fps 5"\n' > /var/lib/gluur/gluur.conf
 run; sleep 1
 is "own options" "$(sed 's/.*--versions //' /runs) $(cut -d ' ' -f 3 /runs)" "/var/lib/gluur/versions --usb-id 1234:abcd --images /data/images --fps 5 sim"
+cp /var/lib/gluur/gluur.conf /own
+for off in gluur_system_keys gluur_system; do
+	end "own options"
+	{ cat /own; echo "$off="; } > /var/lib/gluur/gluur.conf
+	run; sleep 1
+	is "$off is empty" "$(grep -oE -e '--system-(settings|changed|keys)' /runs | tr '\n' ' ')" "$([ $off = gluur_system ] || echo '--system-settings --system-changed ')"
+done
+end "without settings"
+mv /own /var/lib/gluur/gluur.conf
+run; sleep 1
 /usr/lib/gluur/data stop > /dev/null; is "/data stays while the server uses it" $? 1
 kill -9 "$(pgrep -f '^[^ ]+ run --')"
 again 3 2 2
@@ -91,7 +101,7 @@ unshare -Urnmpf --kill-child sh -c '
 	mount -t proc proc "$1/proc" && ip link add eth0 type veth peer name peer0 && ip link set eth0 up || exit 1
 	exec chroot "$1" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh /test.sh' _ "$r" < /dev/null > "$work/log" 2>&1 || :
 [ -z "${VERBOSE:-}" ] || cat "$work/log"
-if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 44 ]; then
+if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 49 ]; then
 	cat "$work/log"
 	echo "FAIL: server-run and net-guard" >&2
 	exit 1

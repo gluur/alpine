@@ -12,8 +12,10 @@ start() {
 	/usr/lib/gluur/system-apply start
 	eend $?
 	# The server asks for changes, and it starts before init gets to its own one.
+	# Not with start-stop-daemon: OpenRC then takes the script for a daemon of this
+	# service, does not find it again, and calls the service crashed.
 	[ -p /run/gluur-system/ask ] ||
-		start-stop-daemon --start --background --exec /usr/lib/gluur/system-apply -- serve
+		setsid /usr/lib/gluur/system-apply serve < /dev/null > /dev/null 2>&1 &
 	return 0
 }
 

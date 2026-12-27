@@ -23,6 +23,9 @@ gluur_options=
 # Where the server says whether SSH is on, and what root's password is. Empty: the
 # page shows nothing about SSH, and root's password stays as it is.
 gluur_system=/var/lib/gluur/state/system
+# The keys for root in the image. The server has to know whether there is one: then
+# SSH is on as long as nobody has chosen. Only together with gluur_system.
+gluur_system_keys=/boot/authorized_keys
 
 # The program that reads the configuration partition ("gluur import-config"), and
 # the folder of its state. Without the program the files there are left alone.

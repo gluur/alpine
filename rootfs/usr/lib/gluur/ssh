@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # SSH. The file "ssh" in the state folder says "on" or "off"; it comes from the
-# configuration partition. Without it SSH is on if the image has keys, and off
-# otherwise. /boot/start_ssh_once starts it for one boot. Keys are accepted, and
+# configuration partition or the web page. Without it SSH is on if there is a key,
+# in the image or from the configuration partition, and off otherwise. /boot/start_ssh_once starts it for one boot. Keys are accepted, and
 # the password of root if there is one; see "sshd_rules" in login.sh.
 . /usr/lib/gluur/common.sh
 # shellcheck source=rootfs/usr/lib/gluur/login.sh
@@ -25,7 +25,8 @@ import_keys() {
 
 wanted() {
 	if [ ! -e "$WISH" ] && [ ! -L "$WISH" ]; then
-		count_keys "/boot/authorized_keys" > /dev/null
+		# The server says the same in the page.
+		count_keys "/boot/authorized_keys" > /dev/null || count_keys "$gluur_state/system/authorized_keys" > /dev/null
 	elif [ -f "$WISH" ] && [ ! -L "$WISH" ] && [ "$(cat "$WISH")" = on ]; then
 		count_keys "$DIR/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || root_has_password || {
 			echo "There is no key and no password for SSH"
