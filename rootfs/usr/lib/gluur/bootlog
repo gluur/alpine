@@ -1,18 +1,16 @@
 #!/bin/sh
-# Keeps a log of each start on the first partition, for boards without a serial
-# console: /boot/log/start-NNNN.txt, the last five.
+# Keeps a log of each start, for boards without a serial console:
+# /var/lib/gluur/log/start-NNNN.txt, the last ten. Both systems write there.
 #
-# bootlog early    kernel messages, as soon as /boot is there
+# bootlog early    kernel messages, as soon as the partition is there
 # bootlog late     services, network and modules, at the end of the start
 # bootlog wait     the same after three minutes, if the end was not reached
 #
-# Nothing secret goes in: no server log, no Wi-Fi settings, no keys. It is
-# collected in RAM and written in one go, to touch the partition with the
-# kernel on it as little as possible.
+# Nothing secret goes in: no server log, no Wi-Fi settings, no keys.
 . /usr/lib/gluur/common.sh
-DIR=/boot/log
+DIR=/var/lib/gluur/log
 RUN=/run/gluur
-KEEP=5
+KEEP=10
 LIMIT=262144 # bytes for one part
 
 section() {
@@ -44,8 +42,9 @@ early() {
 	done
 	{
 		echo "Gluur start log, $name. The clock may be wrong: $(date -u '+%Y-%m-%d %H:%M:%S')"
-		show /etc/gluur-image /proc/version /proc/cmdline
-		section "kernel messages until /boot was mounted" dmesg
+		show /etc/gluur-image /usr/share/gluur/version /proc/version /proc/cmdline
+		echo "mark: $(gluur-card mark)"
+		section "kernel messages until the log could be written" dmesg
 	} | head -c $LIMIT > $RUN/log
 	cp $RUN/log "$DIR/$name" || return 1
 	sync
@@ -58,7 +57,7 @@ late() { # title
 	{
 		echo
 		echo "######## $1, $(cut -d ' ' -f 1 /proc/uptime) s after power-on"
-		show /etc/kvm/hw /etc/kvm/hdmi_version /etc/hostname
+		show /etc/kvm/hw /etc/kvm/hdmi_version /var/lib/gluur/hostname /run/gluur-fsck.txt
 		[ ! -e /boot/no-hw-pins ] || echo "/boot/no-hw-pins: GPIO 503, 505 and 451 are not touched"
 		section services rc-status -a
 		section "network addresses" ip addr
@@ -77,7 +76,7 @@ late() { # title
 	rm -f $RUN/log
 }
 
-mountpoint -q /boot || { echo "no /boot, no log" >&2; exit 0; }
+[ ! -e "$LOST" ] || { echo "no log, nothing can be stored" >&2; exit 0; }
 case "${1:-}" in
 early) early ;;
 late)

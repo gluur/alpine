@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="The partition for settings, keys and logs"
+
+depend() {
+	need devfs sysfs
+}
+
+start() {
+	ebegin "Preparing the partition for settings"
+	/usr/lib/gluur/state start
+	eend $? "Nothing that changes is stored"
+	# The start goes on, so that somebody can look.
+	return 0
+}

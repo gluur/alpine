@@ -1,9 +1,10 @@
+# Before everything else, and once more if it should end; the second one waits.
+::sysinit:/sbin/gluur-card guard &
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
-
-# The serial console. Root cannot log in here until it has a password.
-console::respawn:/sbin/getty -L 0 console vt100
+::respawn:/sbin/gluur-card guard
 
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/sbin/openrc shutdown
+# If a service hangs, the device restarts all the same.
+::shutdown:/usr/bin/timeout -s KILL 90 /sbin/openrc shutdown

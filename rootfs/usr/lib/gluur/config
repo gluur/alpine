@@ -8,7 +8,7 @@
 # files, to clean up after a power cut and to open the setup again. After a
 # mistake, or if the partition cannot be mounted, it closes the setup, unless
 # there is a user: the owner may have wanted [admin]. For root's keys, the
-# hostname and SSH it leaves files in $OUT, on the system partition. They are
+# hostname and SSH it leaves files in $OUT. They are
 # checked again and applied at every start: the keys and the hostname here, SSH
 # in "ssh".
 #
@@ -113,7 +113,6 @@ look() {
 		say "this card has no configuration partition"
 		return 0
 	fi
-	! is_root_device $PART || return 0
 	# It keeps the users in memory, and would write the old ones back.
 	if pidof "${gluur_program##*/}" > /dev/null; then
 		say "NOT imported: the server is running"
@@ -144,9 +143,8 @@ given() { [ -e "$OUT/$1" ] || [ -L "$OUT/$1" ]; }
 sound() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 65536 ]; }
 
 apply_keys() {
-	keys=/root/.ssh/authorized_keys
+	keys=/var/lib/gluur/ssh/authorized_keys
 	sound "$OUT/authorized_keys" && count_keys "$OUT/authorized_keys" > /dev/null || return 1
-	mkdir -p /root/.ssh && chmod 700 /root/.ssh || return 1
 	# Keys in the image stay valid, see "ssh". awk: a last line without its end.
 	set -- "$OUT/authorized_keys"
 	[ ! -s /boot/authorized_keys ] || set -- "$@" /boot/authorized_keys
@@ -167,6 +165,13 @@ start)
 	# The roles of the server go through the first two.
 	[ -d "$gluur_state" ] || (umask 022 && mkdir -p "$gluur_state")
 	mkdir -p "$OUT"
+	if [ -e "$LOST" ]; then
+		# There may be users that cannot be read now.
+		say "NOT imported: nothing can be stored"
+		close_setup
+		hide_node $PART
+		exit 1
+	fi
 	look
 	status=$?
 	! given authorized_keys || apply_keys || say "NOT applied: authorized_keys"

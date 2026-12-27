@@ -1,3 +1,4 @@
-# /boot is mounted by gluur-fs, /data by gluur-data.
-/dev/root	/	ext4	rw,noatime	0 0
+# /boot is mounted by gluur-fs, /var/lib/gluur by gluur-state, /data by gluur-data.
+/dev/root	/	squashfs	ro,noatime	0 0
 tmpfs	/tmp	tmpfs	mode=1777,nosuid,nodev	0 0
+tmpfs	/var/log	tmpfs	size=4m,mode=755,nosuid,nodev,noexec	0 0

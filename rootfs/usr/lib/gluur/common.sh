@@ -45,10 +45,22 @@ module_has_parameter() { # file, parameter
 # In sectors of 512 bytes: "start" or "size" of a disk or partition.
 sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 
-# Is this block device (a name such as mmcblk0p3) the mounted root?
-is_root_device() {
-	dev=$(cat "/sys/class/block/$1/dev" 2> /dev/null) || return 1
-	[ "$dev" = "$(mountpoint -d "/" 2> /dev/null)" ]
+# Is there when nothing on the card can be changed, see "state"
+LOST=/run/gluur-state-lost
+export LOST
+
+# ext4 in a place of the card that has no partition yet, and on the card when
+# this ends. Without discarding the blocks first, which can take minutes.
+new_file_system() { # start and count in sectors, label, more options
+	place=$(losetup -f) && losetup -o $(($1 * 512)) "$place" /dev/mmcblk0 || return 1
+	blocks=$(($2 / 8)) label=$3
+	shift 3
+	mke2fs -q -F -t ext4 -L "$label" "$@" -b 4096 -e remount-ro \
+		-O ^orphan_file,^metadata_csum_seed -E nodiscard "$place" $blocks && blockdev --flushbufs "$place"
+	made=$?
+	losetup -d "$place"
+	sync
+	return $made
 }
 
 # The node in /dev of a partition such as mmcblk0p4. Without the name no

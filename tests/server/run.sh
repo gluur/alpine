@@ -10,7 +10,7 @@ trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 r=$work/root
 cp -a "$ROOT" "$r"
 $CC -static -o "$r/usr/bin/gluur" "$here/standin.c"
-mkdir -p "$r/etc/kvm"
+mkdir -p "$r/var/lib/gluur/board"
 sed -i 's/^LEAST=5 /LEAST=1 /; s/^PATIENCE=25/PATIENCE=2/' "$r/usr/lib/gluur/server-run"
 sed -i 's/^WAIT=60/WAIT=3/; s/^STEP=5/STEP=1/' "$r/usr/lib/gluur/net-guard"
 cat > "$r/usr/lib/gluur/eth" <<'EOF'
@@ -38,7 +38,7 @@ for type in alpha:cube beta:cube pcie:pcie; do
 	is "runs" "$(count)" 3
 	end "$type"
 done
-sed -i 's/^gluur_usb_id=.*/gluur_usb_id=1234:abcd/; s/^gluur_board=.*/gluur_board=sim/; s/^gluur_options=.*/gluur_options="--fps 5"/' /etc/conf.d/gluur
+printf 'gluur_usb_id=1234:abcd\ngluur_board=sim\ngluur_options="--fps 5"\n' > /var/lib/gluur/gluur.conf
 run; sleep 1
 is "own options" "$(sed 's/.*--versions //' /runs) $(cut -d ' ' -f 3 /runs)" "/var/lib/gluur/versions --usb-id 1234:abcd --images /data/images --fps 5 sim"
 /usr/lib/gluur/data stop > /dev/null; is "/data stays while the server uses it" $? 1

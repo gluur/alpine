@@ -1,4 +1,6 @@
 # Settings of the server. The README of the alpine repository explains them.
+# This file is read-only. Other values go into /var/lib/gluur/gluur.conf, in the
+# same form; they stay after an update of the system.
 
 # Where the server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
 # [::]:443 is IPv6 and IPv4. With IPv6 there is often no NAT, so if your router
@@ -21,5 +23,8 @@ gluur_options=
 # the folder of its state. Without the program the files there are left alone.
 gluur_program=/usr/bin/gluur
 gluur_state=/var/lib/gluur/state
+
+# shellcheck disable=SC1091
+[ ! -f /var/lib/gluur/gluur.conf ] || . /var/lib/gluur/gluur.conf
 
 unset LD_LIBRARY_PATH

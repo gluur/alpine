@@ -8,15 +8,14 @@ set_hostname() {
 	# From the configuration partition, checked there
 	new=$(first_line "/run/gluur-hostname")
 	[ -n "$new" ] || new=$(first_line "/boot/hostname")
-	old=$(first_line "/etc/hostname")
+	stored=/var/lib/gluur/hostname
+	old=$(first_line $stored)
 	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-gluur}-$hash
 	new=${new:-${old:-gluur}}
 	hostname "$new"
-	if [ "$old" != "$new" ]; then
-		put "$new" "/etc/hostname"
-		hosts=$(awk -v name="$new" '$1 != "127.0.1.1" { print } END { print "127.0.1.1\t" name }' "/etc/hosts")
-		put "$hosts" "/etc/hosts"
-	fi
+	[ "$old" = "$new" ] || put "$new" $stored
+	# /etc/hosts is a link to it.
+	printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n127.0.1.1\t%s\n' "$new" > /run/gluur-hosts
 	echo "hostname: $new"
 }
 

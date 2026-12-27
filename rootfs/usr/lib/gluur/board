@@ -1,7 +1,7 @@
 #!/bin/sh
 # Finds the board type and sets up its pins (S15kvmhwd Rev2.5). The registers,
 # GPIOs and bus addresses, and their order, are upstream's; HARDWARE.md lists
-# them. Two findings are kept in /etc/kvm: hw (alpha, beta or pcie) and
+# them. Two findings are kept in /etc/kvm, a link to the state partition: hw (alpha, beta or pcie) and
 # hdmi_version.
 . /usr/lib/gluur/common.sh
 GPIO=/sys/class/gpio

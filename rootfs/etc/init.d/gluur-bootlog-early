@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="First part of the start log in /boot/log"
+description="First part of the start log in /var/lib/gluur/log"
 
 depend() {
 	need gluur-fs

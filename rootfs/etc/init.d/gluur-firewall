@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Limits where the role \"look\" of the server connects to"
+
+depend() {
+	before net gluur
+}
+
+start() {
+	ebegin "Limiting the connections of gluur-look"
+	gluur-firewall 8107
+	eend $? "It is not limited"
+	return 0
+}

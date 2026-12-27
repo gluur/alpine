@@ -24,6 +24,8 @@ new_root() {
 	rm "$r/etc/resolv.conf"
 	: > "$r/etc/resolv.conf"
 	: > "$r/etc/profile" # S00kmod reads it, and it would take /stubs out of PATH
+	(umask 022 && cd "$r/var/lib/gluur" && mkdir -p state versions board log misc seedrng && mkdir -m 700 ssh)
+	mkdir -p "$r/run"
 	mkdir -p "$r/upstream" "$r/stubs" "$r/sys/class/cvi-base" "$r/proc/cviusb" "$r/sys/kernel/config"
 	cp "$here"/upstream/* "$r/upstream/"
 	chmod 755 "$r"/upstream/*
@@ -72,7 +74,7 @@ in_root_proc() {
 		exec chroot "$root" /usr/bin/env -i PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"' _ "$r" "$@" < /dev/null
 }
 
-# The commands and the writes to /sys, /proc and /etc/kvm, in order.
+# The commands and the writes to /sys, /proc and /etc/kvm, a link, in order.
 trace() {
 	rm -f "$r/trace"
 	${tracer:-in_root} strace -f -qq -y -s 200 -e trace=execve,write,writev -e signal=none -o /trace "$@" > "$work/log" 2>&1 || :
@@ -80,7 +82,7 @@ trace() {
 	! grep -E 'writev\([0-9]*</(sys|proc)/' "$r/trace" || fail "a value in pieces: $*"
 	sed -n -e 's|^[0-9]* *execve("/stubs/\([^"]*\)", \[\(.*\)\], 0x.*|run \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/sys/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
-		-e 's|^[0-9]* *write([0-9]*<\(/etc/kvm/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
+		-e 's|^[0-9]* *write([0-9]*<\(/var/lib/gluur/board/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/proc/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' "$r/trace" |
 		sed 's/, 0x[0-9a-f]* .*$//'
 }
@@ -155,7 +157,7 @@ board_root() { # present devices "bus address", hw, hdmi_version
 	stub mountpoint <<-EOF
 		exit ${unmounted:-0}
 	EOF
-	mkdir -p "$r/etc/kvm" "$r/sys/class/gpio"
+	mkdir -p "$r/sys/class/gpio"
 	for n in 371 451 502 503 504 505 506 507; do
 		mkdir "$r/sys/class/gpio/gpio$n"
 	done
@@ -211,118 +213,125 @@ done
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
 tracer=
-# --- file systems. tests/qemu.py of the image repository does this for real.
-fs_root() { # partitions "name:major:minor:start:size", root device number, blocks of the system
-	new_root parted mke2fs resize2fs mount umount sleep sync e2fsck blockdev mknod chattr logger
+# --- file systems, with stand-ins for the programs that need a real card. images/nanokvm/tests of the image repository does this for real.
+fs_root() { # partitions "name:start:size"
+	new_root mke2fs mount umount sync e2fsck blockdev mknod logger
 	stub mountpoint <<-EOF
-		case "\$1 \$2" in
-		"-d /") echo $2 ;;
-		*) exit 1 ;;
+		exit 1
+	EOF
+	stub losetup <<-'EOF'
+		case "$1" in
+		-f) echo /dev/loop0 ;;
+		-d) ;;
+		*) echo "losetup $*" >> /places ;;
 		esac
 	EOF
 	stub dumpe2fs <<-EOF
-		case "\$2" in
-		*p2) echo "Block count:              ${3:-65536}" ;;
-		*) cat /super 2> /dev/null; exit ${unreadable:-0} ;;
-		esac
+		[ "\$2" != /dev/loop0 ] || { cat /super 2> /dev/null; exit; }
+		exit ${unreadable:-0}
 	EOF
-	# The kernel shows the new partition where parted was told to make it.
-	stub parted <<-'EOF'
-		[ "$1 $2" = "-s /dev/mmcblk0" ] || exit 1
-		set -- $3
-		p=/sys/class/block/mmcblk0p4
+	stub gluur-card <<-'EOF'
+		[ "$1" = link ] || exit 1
+		p=/sys/class/block/mmcblk0p$2
 		mkdir -p $p
-		echo 179:4 > $p/dev
-		echo "${4%s}" > $p/start
-		echo $((${5%s} - ${4%s} + 1)) > $p/size
+		echo "179:$2" > $p/dev; echo "$3" > $p/start; echo "$4" > $p/size
+		echo "link $2 $3 $4" >> /places
 	EOF
 	for p in $1; do
-		IFS=: read -r name major minor first size <<-EOF
+		IFS=: read -r name first size <<-EOF
 			$p
 		EOF
 		mkdir -p "$r/sys/class/block/$name"
-		echo "$major:$minor" > "$r/sys/class/block/$name/dev"
+		echo "179:0" > "$r/sys/class/block/$name/dev"
 		echo "$first" > "$r/sys/class/block/$name/start"
 		echo "$size" > "$r/sys/class/block/$name/size"
 	done
 }
-calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(parted|mke2fs|resize|mount |e2fsck)' > "$work/b" || :; }
-big="mmcblk0:179:0:0:62333952"
-p2="mmcblk0p2:179:2:98304:4161536"
-p3="mmcblk0p3:179:3:65536:32768"
-p4="mmcblk0p4:179:4:4259840:58073088"
-new=var/lib/gluur/new-data
+calls() { trace "$@" | sed -n 's/^run //p' | tr -d '",' | grep -E '^(losetup -o|mke2fs|gluur-card|mount |e2fsck)' > "$work/b" || :; }
+# The order of these is what makes a power cut harmless.
+order() { cut -d ' ' -f 1,2 "$work/b" | tr '\n' ',' ; }
+big="mmcblk0:0:62333952"
+p7="mmcblk0p7:692224:524288"
+p8="mmcblk0p8:1216512:2097152"
+p9="mmcblk0p9:3313664:59019264"
 
-fs_root "$big $p2 $p3" 179:2
-calls /usr/lib/gluur/fs start
-grep -q '^resize2fs /dev/mmcblk0p2$' "$work/b" || fail "system not grown: $(cat "$work/b")"
-! grep -qE '^(parted|mke2fs)' "$work/b" || fail "fs changes partitions"
-fs_root "$big $p2 $p3" 179:2 524288
-calls /usr/lib/gluur/fs start
-! grep -q '^resize2fs' "$work/b" || fail "system grown twice"
+fs_root "$big $p7"
+rm -rf "$r/var/lib/gluur"; mkdir "$r/var/lib/gluur"
+calls /usr/lib/gluur/state start
+[ "$(order)" = "losetup -o,mke2fs -q,gluur-card link,e2fsck -p,mount -t," ] || fail "state: first start: $(cat "$work/b" "$work/log")"
+grep -q '^mke2fs .* -L GLUUR-STATE .* /dev/loop0 262144$' "$work/b" && grep -qx "gluur-card link 8 1216512 2097152" "$work/b" &&
+	grep -qx "losetup -o 622854144 /dev/loop0 /dev/mmcblk0" "$work/b" || fail "state: place: $(cat "$work/b")"
+[ "$(cd "$r/var/lib/gluur" && echo *) $(stat -c %a "$r/var/lib/gluur/ssh")" = "board log misc seedrng ssh state versions 700" ] || fail "state: folders"
+[ ! -e "$r/run/gluur-state-lost" ] && grep -q localhost "$r/etc/hosts" || fail "state: said to be lost"
+fs_root "$big $p7 $p8"
+calls /usr/lib/gluur/state start
+[ "$(order)" = "e2fsck -p,mount -t," ] || fail "state: later start: $(cat "$work/b")"
+# What cannot be repaired, a full card, another layout: RAM, and everybody knows
+for case in "$big $p7 $p8|exit 8" "$big|" "mmcblk0:0:3200000 $p7|"; do
+	fs_root "${case%|*}"
+	echo "${case#*|}" | stub e2fsck
+	calls /usr/lib/gluur/state start
+	[ -e "$r/run/gluur-state-lost" ] && [ "$(tail -n 1 "$work/b" | cut -d ' ' -f 1-3)" = "mount -t tmpfs" ] || fail "state: $case: $(cat "$work/b" "$work/log")"
+	! grep -q '^mke2fs' "$work/b" || fail "state: formatted: $case"
+	grep -q 'NOT USED' "$work/log" || fail "state: says nothing: $case"
+done
+fs_root "$big $p7 $p8"
+stub e2fsck <<-'EOF'
+	case "$1" in -p) exit 4 ;; *) exit 1 ;; esac
+EOF
+calls /usr/lib/gluur/state start
+[ "$(order)" = "e2fsck -p,e2fsck -f,mount -t," ] && [ ! -e "$r/run/gluur-state-lost" ] || fail "state: repair: $(cat "$work/b")"
 
-data_case() { # what, expected: made kept refused
+data_case() { # what, expected: made kept used refused
 	calls /usr/lib/gluur/data start
-	made=no mounted=no
-	grep -q '^mke2fs .*/dev/mmcblk0p4$' "$work/b" && made=yes
-	grep -q '^mount -t ext4 -o nosuidnodevnoexecnoatime /dev/mmcblk0p4 /data$' "$work/b" && mounted=yes
 	case "$2" in
-	made) want="yes yes" ;;
-	kept) want="no yes" ;;
-	refused) want="no no" ;;
+	made) want="losetup -o,mke2fs -q,gluur-card link,e2fsck -p,mount -t," ;;
+	kept) want="gluur-card link,e2fsck -p,mount -t," ;;
+	used) want="e2fsck -p,mount -t," ;;
+	refused) want=$3 ;;
 	esac
-	[ "$made $mounted" = "$want" ] || fail "data: $1: $(cat "$work/b" "$work/log")"
+	[ "$(order)" = "$want" ] || fail "data: $1: $(cat "$work/b" "$work/log")"
+	[ "$2" = refused ] || grep -qx 'mount -t ext4 -o nosuidnodevnoexecnoatime /dev/mmcblk0p9 /data' "$work/b" || fail "data: $1: not mounted: $(cat "$work/b")"
 	grep -q '^/data: ' "$work/log" || fail "data: $1: nothing in the log"
-	[ "$2" = refused ] || [ ! -e "$r/$new" ] || fail "data: $1: the note is still there"
 }
 used="Filesystem volume name:   GLUUR-DATA
 Last mount time:          Fri Dec 25 12:00:00 2026
 Block count:              7259136
 Block size:               4096"
-fs_root "$big $p2 $p3" 179:2
+fs_root "$big $p7 $p8"
 data_case "empty card" made
-grep -q '^parted -s /dev/mmcblk0 mkpart primary ext4 4259840s 62332927s$' "$work/b" || fail "place: $(cat "$work/b")"
-fs_root "$big $p2 $p3 $p4" 179:2
-mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"
-data_case "cut while formatting" made
-fs_root "$big $p2 $p3 $p4" 179:2
-mkdir -p "$r/var/lib/gluur"; echo "4259840 58073088" > "$r/$new"; echo "$used" > "$r/super"
-data_case "a note, but in use before" kept
-fs_root "$big $p2 $p3" 179:2
+grep -qx 'gluur-card link 9 3313664 59019264' "$work/b" && grep -q '^mke2fs .* -L GLUUR-DATA .* /dev/loop0 7377408$' "$work/b" || fail "data: place: $(cat "$work/b")"
+fs_root "$big $p7 $p8"
 echo "$used" > "$r/super"
 data_case "new image on a used card" kept
-fs_root "$big $p2 $p3 $p4" 179:2
-mkdir -p "$r/var/lib/gluur"; echo "4259840 1000" > "$r/$new"
-data_case "a note for another place" kept
-fs_root "$big $p2 $p3 $p4" 179:2
-data_case "no note" kept
-fs_root "$big $p2 $p3 $p4" 179:2
+fs_root "$big $p7 $p8"
+echo "$used" | sed 's/7259136/7377409/' > "$r/super"
+data_case "a larger one than the card" made
+fs_root "$big $p7 $p8"
+echo "$used" | sed 's/Fri.*/n\/a/' > "$r/super"
+data_case "never mounted" made
+fs_root "$big $p7 $p8 $p9"
+data_case "later start" used
+fs_root "$big $p7 $p8 $p9"
 stub e2fsck <<-'EOF'
 	exit 4
 EOF
-data_case "damaged" refused
+data_case "damaged" refused "e2fsck -p,"
 unreadable=1
-fs_root "$big $p2 $p3 $p4" 179:2
+fs_root "$big $p7 $p8 $p9"
 unreadable=0
-data_case "another file system" refused
-! grep -q '^e2fsck' "$work/b" || fail "e2fsck on another file system"
-fs_root "$big $p2 $p3 $p4" 179:4
-data_case "started from partition 4" refused
-fs_root "$big" 0:30
-data_case "not started from the card" refused
-for size in 3872256 4259840 4782080; do
-	fs_root "mmcblk0:179:0:0:$size $p3 mmcblk0p2:179:2:98304:$((size < 4259840 ? size - 98304 : 4161536))" 179:2
-	data_case "small card, $size" refused
-	! grep -q '^parted' "$work/b" || fail "partition on a small card"
-	grep -q 'card is too small' "$work/log" || fail "small card: $(cat "$work/log")"
-done
-fs_root "$big $p2" 179:2
-data_case "no partition 3" refused
-! grep -q '^parted' "$work/b" || fail "partition with another number"
-fs_root "$big mmcblk0p2:179:2:65536:4194304 mmcblk0p3:179:3:4259840:58073088" 179:2
-data_case "older layout" refused
-! grep -qE '^(parted|e2fsck)' "$work/b" && grep -q 'older layout' "$work/log" || fail "older layout: $(cat "$work/log")"
-echo "ok: fs grows the system once; data formats only what it just made, and says why it does not"
+data_case "another file system" refused ""
+fs_root "$big $p7"
+data_case "no partition 8" refused ""
+fs_root "mmcblk0:0:3800000 $p7 $p8"
+data_case "small card" refused ""
+grep -q 'card is too small' "$work/log" || fail "small card: $(cat "$work/log")"
+fs_root "$big $p7 $p8"
+stub mke2fs <<-'EOF'
+	exit 1
+EOF
+data_case "formatting fails" refused "losetup -o,mke2fs -q,"
+echo "ok: state and data make the file system first and then the partition, never format one that exists, and say why something is not used"
 
 # --- names and addresses
 new_root ip hostname
@@ -330,11 +339,11 @@ trace /usr/lib/gluur/identity > "$work/b"
 hash=$(printf 'UID: 01234567_89abcdef\n' | sha512sum | cut -c 1-4)
 mac=48:da:35:6f:${hash%??}:${hash#??}
 grep -q "\"address\", \"$mac\"" "$work/b" || fail "mac: $(cat "$work/b")"
-[ "$(cat "$r/etc/hostname")" = "gluur-$hash" ] && grep -q "127.0.1.1.*gluur-$hash" "$r/etc/hosts" || fail hostname
+[ "$(cat "$r/var/lib/gluur/hostname")" = "gluur-$hash" ] && grep -q "127.0.1.1.*gluur-$hash" "$r/etc/hosts" || fail hostname
 printf 'my-kvm\r\n' > "$r/boot/hostname"
 printf '02:00:00:00:00:01\r\n' > "$r/boot/eth.mac"
 trace /usr/lib/gluur/identity > "$work/b"
-grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/etc/hostname")" = my-kvm ] &&
+grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/var/lib/gluur/hostname")" = my-kvm ] &&
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
 echo "ok: hostname and MAC address"
 
@@ -365,7 +374,6 @@ printf '#!/bin/sh\necho "$*" >> /said\n' > "$r/stubs/logger"
 printf '#!/bin/sh\n[ ! -e /address ] || echo "    inet 192.0.2.7/24"\n' > "$r/stubs/ip"
 printf '#!/bin/sh\necho own-name\n' > "$r/stubs/hostname"
 chmod 755 "$r/stubs/logger" "$r/stubs/ip" "$r/stubs/hostname"
-mkdir -p "$r/var/lib/gluur"
 stored=$r/var/lib/gluur/mdns-name
 mdns() { # seconds
 	rm -f "$r/names" "$r/said"
@@ -419,20 +427,20 @@ EOF
 stub rc-status <<-EOF
 	echo "services listed"
 EOF
-mkdir -p "$r/boot/log" "$r/tmp" "$r/etc/kvm"
-echo keep > "$r/boot/log/notes.txt"
+mkdir -p "$r/tmp"
+echo keep > "$r/var/lib/gluur/log/notes.txt"
 echo secret-word > "$r/etc/kvm/wifi.pass"
-for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+for n in $(seq 1 17); do
 	rm -rf "$r/run/gluur"
 	in_root /usr/lib/gluur/bootlog early 2> /dev/null
-	if [ $n = 12 ]; then in_root /usr/lib/gluur/bootlog wait 0 2> /dev/null; else in_root /usr/lib/gluur/bootlog late 2> /dev/null; fi
+	if [ "$n" = 17 ]; then in_root /usr/lib/gluur/bootlog wait 0 2> /dev/null; else in_root /usr/lib/gluur/bootlog late 2> /dev/null; fi
 done
-[ "$(cd "$r/boot/log" && echo *)" = "notes.txt start-0008.txt start-0009.txt start-0010.txt start-0011.txt start-0012.txt" ] ||
-	fail "bootlog keeps: $(ls "$r/boot/log")"
-grep -q "end of the start" "$r/boot/log/start-0011.txt" && grep -q "services listed" "$r/boot/log/start-0011.txt" || fail "bootlog late"
-grep -q "DID NOT REACH" "$r/boot/log/start-0012.txt" || fail "bootlog wait"
-! grep -rq secret-word "$r/boot/log" || fail "secret in the log"
-echo "ok: bootlog keeps the last five starts and says when a start did not finish"
+[ "$(cd "$r/var/lib/gluur/log" && echo *)" = "notes.txt$(for n in 08 09 10 11 12 13 14 15 16 17; do printf " start-00%s.txt" "$n"; done)" ] ||
+	fail "bootlog keeps: $(ls "$r/var/lib/gluur/log")"
+grep -q "end of the start" "$r/var/lib/gluur/log/start-0016.txt" && grep -q "services listed" "$r/var/lib/gluur/log/start-0016.txt" || fail "bootlog late"
+grep -q "DID NOT REACH" "$r/var/lib/gluur/log/start-0017.txt" || fail "bootlog wait"
+! grep -rq secret-word "$r/var/lib/gluur/log" || fail "secret in the log"
+echo "ok: bootlog keeps the last ten starts and says when a start did not finish"
 
 # --- Ethernet, in a real network with a second host (10.7.0.9 and DHCP)
 eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expected name server
@@ -542,7 +550,7 @@ runs() {
 no_next() { ! grep -q '^Open https' "$r/card/result.txt" || fail "config: $1: result.txt says that the page can be used: $(cat "$r/card/result.txt")"; }
 res() { grep -qF "$1" "$r/card/result.txt" || fail "config: result.txt should say: $1: $(cat "$r/card/result.txt" "$work/log")"; }
 named() { [ "$(cat "$r/run/gluur-hostname" 2> /dev/null)" = "$1" ] || fail "config: hostname, not $1: $(cat "$work/log")"; }
-keys=$r/root/.ssh/authorized_keys
+keys=$r/var/lib/gluur/ssh/authorized_keys
 out=$r/var/lib/gluur/state/system
 for k in k1 k2; do ssh-keygen -q -t ed25519 -N '' -C $k -f "$work/$k"; done
 
@@ -577,6 +585,14 @@ for i in 1 2; do
 	[ "$(grep -c '^Open https' "$r/card/result.txt")" = 1 ] || fail "config: what comes next, $i: $(cat "$r/card/result.txt")"
 done
 
+# Nothing can be stored: the setup is closed and the card is left alone.
+conf_root
+echo x > "$r/card/gluur.toml"
+: > "$r/run/gluur-state-lost"
+conf "nothing can be stored"
+runs "closed " "nothing can be stored"
+[ "$status" = 1 ] && [ "$(ls "$r/card")" = gluur.toml ] || fail "config: nothing can be stored"
+
 conf_root
 echo x > "$r/card/tls.key.old"
 conf "left by a power cut"
@@ -590,7 +606,7 @@ conf_root
 echo x > "$r/card/gluur.toml"
 echo kvm-1 > "$r/want/hostname"; printf '%s\r' "$(cat "$work/k1.pub")" > "$r/want/authorized_keys"
 conf "all"
-[ "$status" = 0 ] && cmp "$keys" "$work/k1.pub" && [ "$(stat -c %a "$keys" "$r/root/.ssh" | tr '\n' ' ')" = "600 700 " ] || fail "config: keys: $(cat "$work/log")"
+[ "$status" = 0 ] && cmp "$keys" "$work/k1.pub" && [ "$(stat -c %a "$keys")" = 600 ] || fail "config: keys: $(cat "$work/log")"
 named kvm-1
 # At every start, whatever is with the card
 cp "$work/k2.pub" "$keys"
@@ -613,7 +629,7 @@ before=$(stat -c %i "$keys")
 conf "again"
 [ "$(stat -c %i "$keys")" = "$before" ] || fail "config: the same keys are written again"
 in_root /usr/lib/gluur/identity > "$work/b" 2>&1 || :
-[ "$(cat "$r/etc/hostname")" = kvm-1 ] || fail "config: identity does not take the hostname"
+[ "$(cat "$r/var/lib/gluur/hostname")" = kvm-1 ] || fail "config: identity does not take the hostname"
 
 # Values that the program should not have let through
 long=$(printf '%064d' 0)
@@ -729,32 +745,36 @@ echo "ok: config: runs the program when the partition is mounted, closes the set
 
 # --- SSH, with the real sshd
 new_root
-mkdir -p "$r/var/empty" "$r/var/lib/gluur"
+mkdir -p "$r/var/empty"
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
-printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/boot/keys"
+printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/keys"
+# A remount with the options from /proc/mounts fails here: tmpfs shows the user outside of this machine.
+mkdir -p "$r/stub"
+printf '#!/bin/sh\nexec /bin/mount -t tmpfs "$1" "$2" boot "$3"\n' > "$r/stub/mount"
+chmod 755 "$r/stub/mount"
 cat > "$r/ssh.sh" <<-EOF
 	mount -t proc proc /proc
+	mount -t tmpfs -o ro boot /boot
 	ip link set lo up
 	S=/var/lib/gluur/state/system/ssh
 	n() { sleep 1; echo "\$1 \$(pidof sshd | wc -w)"; }
 	/usr/lib/gluur/ssh start; n "no key"
 	mkdir -p /var/lib/gluur/state/system; echo on > \$S; /usr/lib/gluur/ssh start; n "on without a key"
-	mv /boot/keys /boot/authorized_keys
+	export PATH=/stub:\$PATH; mount -o remount,rw /boot; mv /keys /boot/authorized_keys
 	echo off > \$S; /usr/lib/gluur/ssh start; n "off wins over the key"
 	echo nonsense > \$S; /usr/lib/gluur/ssh start; n nonsense
 	echo on > /good; ln -sf /good \$S; /usr/lib/gluur/ssh start; n link
 	rm \$S; /usr/lib/gluur/ssh start; /usr/lib/gluur/ssh start; n "key in the image"
-	stat -c %a /root/.ssh/authorized_keys /etc/ssh/ssh_host_ed25519_key
-	/usr/sbin/sshd -T | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords|passwordauthentication|kbdinteractiveauthentication) ' | sort
-	grep -c . /root/.ssh/authorized_keys
+	stat -c %a /var/lib/gluur/ssh/authorized_keys /var/lib/gluur/ssh/ssh_host_ed25519_key
+	/usr/sbin/sshd -T -h /var/lib/gluur/ssh/ssh_host_ed25519_key | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords|passwordauthentication|kbdinteractiveauthentication) ' | sort
+	grep -c . /var/lib/gluur/ssh/authorized_keys
 	echo off > \$S; /usr/lib/gluur/ssh stop; n off
 	/usr/lib/gluur/ssh start; n start
-	: > /boot/start_ssh_once; /usr/lib/gluur/ssh start; n once; ls /boot/start_ssh_once 2>&1
+	: > /boot/start_ssh_once; /usr/lib/gluur/ssh start; n once; ls /boot/start_ssh_once 2>&1; grep -c ' /boot tmpfs ro' /proc/mounts
 	/usr/lib/gluur/ssh stop; n stop
 	echo on > \$S; /usr/lib/gluur/ssh start; n on
 	/usr/lib/gluur/ssh restart; n restart
 	/usr/lib/gluur/ssh stop
-	printf 'Secret-1\nSecret-1\n' | passwd root > /dev/null 2>&1; grep -c '^root:\\$' /etc/shadow
 EOF
 in_machine sh /ssh.sh > "$work/b" 2>&1 || :
 cat > "$work/a" <<-'EOF'
@@ -769,7 +789,6 @@ cat > "$work/a" <<-'EOF'
 	nonsense 0
 	SSH does not start
 	link 0
-	ssh-keygen: generating new host keys: RSA ECDSA ED25519 MLDSA44-ED25519
 	key in the image 1
 	600
 	600
@@ -783,11 +802,11 @@ cat > "$work/a" <<-'EOF'
 	start 0
 	once 1
 	ls: /boot/start_ssh_once: No such file or directory
+	1
 	stop 0
 	on 1
 	restart 1
-	1
 EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
-echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, start_ssh_once, restart, passwd from standard input"
+echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, start_ssh_once, restart"

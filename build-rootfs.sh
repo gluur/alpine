@@ -79,7 +79,7 @@ if [ "$ARCH" = riscv64 ]; then
 		diff "$top/packages.lock" "$work/lock" || die "installed packages differ from packages.lock"
 	fi
 fi
-# By name, so that "apk upgrade" works on the device.
+# By name, as "apk add" would write it. The device cannot install packages.
 printf '%s\n' "$world" > "$root/etc/apk/world"
 
 # Accounts of the packages: name, id, comment
@@ -99,6 +99,7 @@ account gluur-input 8103 "Gluur input"
 account gluur-drive 8104 "Gluur drive"
 account gluur-net 8105 "Gluur network"
 account gluur-screen 8106 "Gluur screen"
+account gluur-look 8107 "Gluur look"
 grep -q '^root:[*!]' "$root/etc/shadow" || die "root is not locked"
 
 cp -R "$top/rootfs/." "$root/"
@@ -115,9 +116,25 @@ sed -i -e 's/^#*rc_logger=.*/rc_logger="YES"/' -e 's,^#*rc_log_path=.*,rc_log_pa
 # The name servers live in RAM; the server writes them.
 ln -sf /run/gluur-net/resolv.conf "$root/etc/resolv.conf"
 
-mkdir -p "$root/boot" "$root/data" "$root/etc/kvm" "$root/mnt/system/ko" "$root/lib/modules" \
-	"$root/usr/share/fw_vcodec" "$root/lib/firmware"
+mkdir -p "$root/boot" "$root/data" "$root/mnt/system/ko" "$root/lib/modules" \
+	"$root/usr/share/fw_vcodec" "$root/usr/share/gluur" "$root/lib/firmware" "$root/var/lib/gluur"
 install -m 755 "$top/out/devmem" "$root/sbin/devmem"
+install -m 755 "$top/out/card" "$root/sbin/gluur-card"
+install -m 755 "$top/out/firewall" "$root/sbin/gluur-firewall"
+
+# The system is read-only. What changes is in RAM, or on the partition that is
+# mounted on /var/lib/gluur.
+ln -s ../var/lib/gluur/board "$root/etc/kvm"
+ln -sf ../run/gluur-hosts "$root/etc/hosts"
+rmdir "$root/var/tmp"
+ln -s ../tmp "$root/var/tmp"
+
+# Which version of this repository it is, such as v0.1.0 or v0.1.0+3.g1a2b3c4, for the list of parts of the image.
+# GLUUR_VERSION says it where there is no Git.
+version=${GLUUR_VERSION:-$(git -C "$top" describe --tags --match 'v[0-9]*' --dirty=.dirty 2> /dev/null |
+	sed -E -e 's/-([0-9]+)-(g[0-9a-f]+)/+\1.\2/' -e '/\+/!s/\.dirty$/+dirty/')}
+[ -n "$version" ] || version=unknown
+echo "$version" > "$root/usr/share/gluur/alpine-version"
 
 runlevel() { # runlevel, services
 	level=$root/etc/runlevels/$1
@@ -128,11 +145,11 @@ runlevel() { # runlevel, services
 		ln -sf "/etc/init.d/$name" "$level/$name"
 	done
 }
-runlevel sysinit devfs sysfs dmesg
+runlevel sysinit devfs sysfs dmesg gluur-state
 runlevel boot root localmount bootmisc hostname swclock sysctl seedrng loopback syslog klogd \
-	gluur-fs gluur-bootlog-early gluur-config gluur-kmod gluur-identity gluur-board
+	gluur-firewall gluur-fs gluur-bootlog-early gluur-config gluur-kmod gluur-identity gluur-board
 runlevel default gluur-eth gluur-ssh gluur-data gluur gluur-wifi gluur-mdns ntpd gluur-bootlog
-runlevel shutdown killprocs savecache mount-ro
+runlevel shutdown killprocs mount-ro
 
 copy() { # source, target; without links, so that nothing points outside
 	[ -d "$1" ] || return 0
@@ -149,7 +166,7 @@ fi
 rm -f "$root/var/log/apk.log"
 rm -rf "$root"/var/cache/apk/*
 # Nothing secret: no host key, no login for root, no Wi-Fi network.
-for f in "$root"/etc/ssh/ssh_host_* "$root/root/.ssh" "$root"/etc/kvm/* "$root/etc/wpa_supplicant.conf"; do
+for f in "$root"/etc/ssh/ssh_host_* "$root/root/.ssh" "$root"/var/lib/gluur/* "$root/etc/wpa_supplicant.conf"; do
 	[ ! -e "$f" ] || die "must not be in the archive: $f"
 done
 
@@ -157,7 +174,7 @@ mkdir -p "$(dirname "$output")"
 # All files belong to root. The date is that of the Alpine release.
 # bbsuid is installed without read permission, which tar needs.
 find "$root" -type f ! -perm -u+r -exec chmod u+r {} +
-chmod 1777 "$root/tmp" "$root/var/tmp" # lost when unpacked without root rights
+chmod 1777 "$root/tmp" # lost when unpacked without root rights
 tar -cf "$work/rootfs.tar" -C "$root" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu \
 	--mtime="@$(stat -c %Y "$root/etc/alpine-release")" .
 gzip -n -9 < "$work/rootfs.tar" > "$output"

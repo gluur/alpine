@@ -5,8 +5,10 @@ NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
 userland and works with the vendor's 5.10.4 kernel or our 5.10.276.
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
+- `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
+- `tools/firewall.c`: limits where one user connects to
 - `rootfs/`: OpenRC services, their scripts and settings
-- `build.sh`, `build-rootfs.sh`: `devmem`, then the root file system
+- `build.sh`, `build-rootfs.sh`: these programs, then the root file system
 - [HARDWARE.md](HARDWARE.md): every register, GPIO and bus address touched
 
 ## Build
@@ -33,11 +35,13 @@ is gone, run with `UPDATE_LOCK=1` and commit the new file.
 
 ## Login
 
-The archive holds no password, key or Wi-Fi network. Root is locked. Normal use
+The archive holds no password, key or Wi-Fi network. Root is locked, also on the
+serial console, which only shows the start. Normal use
 needs no file on the card: the owner opens the web page. SSH is optional. It
 needs a public key in `authorized_keys` on the first partition (`/boot`) or on
 the configuration partition; see below. SSH makes its host keys at the first
-start.
+start, in `/var/lib/gluur/ssh`. `/boot/sshd_config` takes the place of
+`/etc/ssh/sshd_config`, but not of these rules.
 
 SSH accepts keys only. The file `ssh` in `/var/lib/gluur/state/system` says `on`
 or `off`; it comes from the configuration partition.
@@ -48,6 +52,8 @@ otherwise.
 
 | Runlevel | Service | Script | Replaces |
 |---|---|---|---|
+| sysinit | `gluur-state` | `state` | |
+| boot | `gluur-firewall` | `/sbin/gluur-firewall` | |
 | boot | `gluur-fs` | `fs` | S01fs, parts of S02config |
 | boot | `gluur-bootlog-early` | `bootlog early`, `bootlog wait` | |
 | boot | `gluur-kmod` | `kmod start` | S00kmod |
@@ -69,6 +75,67 @@ The scripts are in `/usr/lib/gluur`. The server's settings are in
 A hardware script that fails gives a warning only: network and SSH start
 whatever happens to the modules or the board detection.
 
+## What changes, and what does not
+
+The system is a read-only squashfs file system. An update of the whole system
+writes a second one beside it, and the boot loader chooses, see the `image`
+repository. So nothing that somebody installs or edits in the system could stay.
+There is no layer over `/` or `/etc` that hides this: each file that changes has
+its place.
+
+| What | Where |
+|---|---|
+| settings, users, certificate, own network | `/var/lib/gluur/state`, from the server |
+| installed servers | `/var/lib/gluur/versions` |
+| SSH host keys, `authorized_keys` | `/var/lib/gluur/ssh` |
+| hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
+| name in the network | `/var/lib/gluur/mdns-name` |
+| type of the board, version of the HDMI chip | `/var/lib/gluur/board`, with the link `/etc/kvm` |
+| start logs | `/var/lib/gluur/log` |
+| time of the last shutdown, random numbers for the next start | `/var/lib/gluur/misc`, `/var/lib/gluur/seedrng` |
+| own values for `/etc/conf.d/gluur` | `/var/lib/gluur/gluur.conf`, if you make it |
+| images for the virtual drive | `/data` |
+| `/run`, `/tmp`, `/var/tmp`, `/var/log` | in RAM |
+
+`/var/lib/gluur` is partition 8 (ext4, 1 GB, `GLUUR-STATE`). The script `state`
+makes it at the first start and mounts it before everything else. Both systems
+use it, so **a new version must leave the files there so that the version before
+can still read them.** A damaged one is repaired. If that does not work, the
+device starts all the same, with an empty folder in RAM: network and SSH with the
+keys on `/boot` work, but **the page closes the setup, so that no stranger
+becomes administrator.** A new image makes the partition anew.
+
+`/boot` is mounted read-only. Only `start_ssh_once` is removed there.
+
+## Two systems, the guard and the watchdog
+
+The boot loader says in `/proc/cmdline` which system runs (`gluur.system=a` or
+`b`), and why: `gluur.start=kept`, `trial` or `other`.
+
+`gluur-card guard` runs from the first moment, started by init and not as a
+service:
+
+- On a trial it waits 15 minutes for `/run/gluur-system-stays`, which the server
+  makes, or for the mark that keeps this system. Without them it restarts the
+  device, in order, and by force after two more minutes. The boot loader then starts the
+  system before. When the start is no trial, it does nothing of this.
+- It feeds the hardware watchdog as soon as `soph_wdt` is loaded. If the kernel
+  or this program hangs, the device restarts after about a minute.
+
+A restart by `reboot` also comes to an end when a service hangs: init waits 90
+seconds, then stops all programs, and the watchdog restarts the device if that hangs.
+
+`gluur-card mark` prints the mark: a number, the kept system, and whether the
+other one starts once.
+
+## Where the server may connect to
+
+The role `look` of the server (user 8107) looks for updates, if the owner turned
+that on. `gluur-firewall 8107` lets this user send only to UDP port 53 and TCP
+port 443, with IPv4 and IPv6. All other users are not limited. It makes one
+nftables table, `inet gluur`; the kernel needs `NF_TABLES_INET` for that, and no
+package is needed.
+
 ## Finding the device
 
 Two ways, without the display or SSH:
@@ -85,12 +152,13 @@ address is announced only if the server listens on IPv6.
 
 ## Start log
 
-Each start writes `log/start-NNNN.txt` on the first partition; the last five
-stay. The first part (kernel messages) is written as soon as the partition is
+Each start writes `/var/lib/gluur/log/start-NNNN.txt`; the last ten
+stay, of both systems. The first part (kernel messages) is written as soon as the partition is
 mounted, the second (services, addresses, modules, partitions) at the end of the
 start, or after 180 seconds if that end does not come. It has network addresses
 and the MAC address in it, no settings, keys or passwords. A start that stops
-before the root file system is mounted leaves nothing.
+before the system is mounted leaves nothing. Windows and macOS cannot read this
+partition; with Linux: `debugfs -R 'cat /log/start-0001.txt' /dev/sdX8`.
 
 ## Flag files on the first partition
 
@@ -138,32 +206,25 @@ stays after a power cut. If partition 3 is missing, everything stays as it was.
 
 ## Data partition
 
-Partition 4 is the rest of the card behind the system, with ext4 and the label
+Partition 9 is the rest of the card behind partition 8, with ext4 and the label
 `GLUUR-DATA`. It is mounted on `/data` with `nosuid,nodev,noexec`, for the images
 of the virtual drive. Programs cannot run from it, so the server's versions
-belong on the system partition, for example in `/var/lib/gluur/versions`.
+are in `/var/lib/gluur/versions`.
 
-`/usr/lib/gluur/data` makes it at the first start, after network and SSH:
+`/usr/lib/gluur/data` makes it at the first start, after network and SSH: first
+the file system, in the place where the partition will be, and then the entry in
+the partition table. That is one sector. So a power cut leaves either no
+partition, and the next start begins again, or a complete one, which nothing
+formats. `state` does the same for partition 8. The first sector of the card is never written.
 
-1. a note with the place, `/var/lib/gluur/new-data`
-2. the entry in the partition table
-3. the file system
-4. the note goes away
-5. the first mount
-
-After a power cut the next start sees the note and begins again. Without a note
-nothing formats the partition. A partition of ours that was mounted before is
-kept even with a note, so the data also survives a new image on the same card.
-
-A card with the older layout has the data on partition 3. If only its system is
-replaced, `/data` stays off and nothing is changed; a complete new image finds
-the data and keeps it. If partition 3 is missing, partition 4 is not made.
+A new image on the same card takes both entries away. The data is still there: a
+file system of ours in that place that was mounted before is used again.
 
 Without `/data` everything else works. `logread` and the start log say why, in a
 line with `/data:`. The folder is then locked, so that images do not fill the
 system. If the line says `NOT USED`:
 
-    e2fsck -f /dev/mmcblk0p4         # repair it and look at what it says, or
+    e2fsck -f /dev/mmcblk0p9         # repair it and look at what it says, or
     /usr/lib/gluur/data erase        # make it anew: EVERYTHING ON IT IS LOST
 
 First `rc-service gluur stop`, and `start` afterwards.
@@ -179,6 +240,8 @@ The server is one program, `/usr/bin/gluur`, which the `image` repository adds.
   images in `/data/images` and the updates in `/var/lib/gluur/versions`. The board
   comes from `/etc/kvm/hw`. When the server ends, it starts again after 5
   seconds, and later each time, up to 5 minutes.
+- `/etc/conf.d/gluur` has its settings. Other values go into `/var/lib/gluur/gluur.conf`, one line each, such as
+  `gluur_listen=[::]:443`; then `rc-service gluur restart`.
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
@@ -200,36 +263,26 @@ The server is one program, `/usr/bin/gluur`, which the `image` repository adds.
   and loads its I2C bus, `/dev/i2c-5`. No real display was tried yet.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
-  `gluur-screen` 8106.
+  `gluur-screen` 8106, `gluur-look` 8107.
 
 ## For an SD card image
 
 The `image` repository makes one. What it relies on:
 
-| Partition (MBR) | File system | Stock label | Contents |
-|---|---|---|---|
-| 1, active, type 0x0C | FAT16 | `boot` | see below; 16 MB on the stock image |
-| 2, type 0x83 | ext4 | `rootfs` | this archive, unpacked as root |
-| 3, type 0x0E | FAT16 | | settings, 16 MB, before partition 2 on the card |
-| 4 | ext4 | | do not make it: the first start does |
+| Partition (MBR) | File system | Contents |
+|---|---|---|
+| 1, active, type 0x0C | FAT16 | `fip.bin`, `uEnv.txt`, optional `authorized_keys` and the flag files above |
+| 2 and 7 | squashfs | system a and b: this archive with the files under "Build" |
+| 3 | FAT16 `GLUUR` | settings, 16 MB |
+| 4 | | extended partition, from 305 MiB. The tables of partitions 5 to 9 are in its first 20 KB, 4 KB for each |
+| 5 and 6 | | kernel a and b |
+| 8 | ext4 `GLUUR-STATE` | at 594 MiB, 1 GB. Do not make it: the first start does |
+| 9 | ext4 `GLUUR-DATA` | from 1618 MiB. Do not make it: the first start does |
 
-- The numbers matter, the labels do not: the services use `/dev/mmcblk0p1` to
-  `p4`. The ramdisk in `boot.sd` mounts `/dev/mmcblk0p2`
-  by name, does not read `root=`, and grows nothing.
-- `/etc/fstab` is in the archive and needs no change. It has `/dev/root` for `/`
-  and a tmpfs for `/tmp`. `gluur-fs` mounts `/boot`, `gluur-data` mounts `/data`.
-- Make the ext4 file system with `-O ^orphan_file`: that feature is newer than
-  the 5.10 kernel.
-- Partition 1: `fip.bin` and `boot.sd` (required; 13 MB together with our
-  kernel). Optional: `authorized_keys`, which switches SSH on; the flag files above.
-- Files to add to partition 2: those in the table under "Build". Encoder
-  firmware and video modules are required for a picture. The modules have to
-  match the kernel in `boot.sd`.
-- Give partition 2 its final size, up to 2080 MB on the card, in the partition table. Its file system
-  may be smaller: `gluur-fs` grows it at the first start. With modules, firmware
-  and server it holds about 60 MB, so 256 MB in the image is enough.
-- Do not start the image before copying it: the first start makes the SSH host
-  keys, which must differ between devices.
+- The numbers matter: the services use `/dev/mmcblk0p1`, `p3`, `p8` and `p9`. The mark is in the sectors
+  0x18000 and 0x18400, outside of all partitions.
+- The kernel mounts `root=` itself, read-only.
+- Encoder firmware and video modules are required for a picture. The modules have to match the kernel.
 
 ## Different from the stock system
 
@@ -237,6 +290,7 @@ The `image` repository makes one. What it relies on:
 - The data partition is ext4 and not exFAT, and is never shown to the host.
 - Holding the button does not reset any password.
 - SSH accepts keys only, and is off unless it was switched on.
+- The system is read-only: no `apk add`, no `passwd`.
 - There is no USB network and no access point for the setup.
 - `/boot/eth.mac` works (upstream reads another name).
 - No SSDP: Alpine has no `ssdpd`. No PicoClaw. dnsmasq, Tailscale and Python
@@ -249,10 +303,11 @@ The `image` repository makes one. What it relies on:
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
     ROOT=DIR tests/server/run.sh        # starting the server again, and who has the network
+    tests/tools/run.sh                  # the mark, new partitions, the firewall
     tests/rootfs.sh                     # contents of the archive
 
 They run on x86-64 with stand-ins for the hardware. The riscv64 system is
-started in QEMU by `images/nanokvm/tests/qemu.py` of the `image` repository.
+started in QEMU by the tests in `images/nanokvm/tests` of the `image` repository.
 
 License: GPL-3.0, see `LICENSE`. `board` and `kmod` follow scripts of NanoKVM by
 Sipeed, also GPL-3.0; the originals are in `tests/services/upstream`.

@@ -17,12 +17,12 @@ cp -a "$ROOT" "$r"
 
 $CC -static -o "$work/standin" "$here/standin.c"
 cp "$work/standin" "$r/usr/bin/gluur"
-mkdir -p "$r/etc/kvm"
+mkdir -p "$r/var/lib/gluur/board" "$r/var/lib/gluur/log" "$r/var/lib/gluur/state"; mkdir -m 700 "$r/var/lib/gluur/ssh"
 echo beta > "$r/etc/kvm/hw"
 echo x > "$r/usr/share/fw_vcodec/coda980.bin"
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 cp "$work/key.pub" "$r/boot/authorized_keys" # or SSH stays off
-for name in kmod board identity eth data config; do
+for name in kmod board identity eth data config state; do
 	printf '#!/bin/sh\necho "%s $*" >> /order\n' "$name" > "$r/usr/lib/gluur/$name"
 done
 for d in null zero random urandom; do : > "$r/dev/$d"; done
@@ -33,7 +33,6 @@ for name in swclock ntpd; do
 done
 sed -i '/^command_user\|^start_stop_daemon_args\|^capabilities/d' "$r/etc/init.d/syslog" "$r/etc/init.d/klogd"
 sed -i 's/^avahi:x:86:86:/avahi:x:0:0:/; s/^avahi:x:86:/avahi:x:0:/' "$r/etc/passwd" "$r/etc/group"
-sed -i 's/^mountpoint -q \/boot/true/' "$r/usr/lib/gluur/bootlog"
 sed -i 's/avahi -f/avahi --no-drop-root --no-chroot -f/' "$r/usr/lib/gluur/mdns"
 
 # A module that does not load, an unknown chip number, a board that is not
@@ -79,6 +78,7 @@ unshare -Urnmupf --kill-child sh -c '
 cp "$r/order" "$work/order" 2> /dev/null || fail "nothing ran"
 [ -z "${VERBOSE:-}" ] || cat "$work/log" "$work/order"
 cat > "$work/want" <<-'EOF'
+	state start
 	kmod start
 	config start
 	identity 
@@ -99,8 +99,8 @@ grep -q '^avahi runs as gluur$' "$work/log" || fail "no avahi"
 ! sed -n '/^== status/,/^== crashed/p' "$work/log" | sed -n '/boot$/,$p' | grep stopped || fail "services did not start"
 grep -q '^restart status 0' "$work/log" || fail "restart fails"
 grep -q 'resolv.conf -> /run/gluur-net/resolv.conf' "$work/log" && grep -qx 'nameserver 192.0.2.1' "$work/log" || fail "resolv.conf"
-grep -q '^######## end of the start' "$r/boot/log/start-0001.txt" && grep -q '^ gluur .*started' "$r/boot/log/start-0001.txt" ||
-	fail "start log: $(cat "$r"/boot/log/*)"
-[ -s "$r/etc/ssh/ssh_host_ed25519_key" ] && grep -q '[/]usr/sbin/sshd' "$work/log" || fail "no sshd"
+grep -q '^######## end of the start' "$r/var/lib/gluur/log/start-0001.txt" && grep -q '^ gluur .*started' "$r/var/lib/gluur/log/start-0001.txt" ||
+	fail "start log: $(cat "$r"/var/lib/gluur/log/*)"
+[ -s "$r/var/lib/gluur/ssh/ssh_host_ed25519_key" ] && grep -q '[/]usr/sbin/sshd' "$work/log" || fail "no sshd"
 echo "ok: OpenRC starts the services in order, restarts the server, and stops it first and with SIGTERM${BROKEN:+, also when the hardware scripts fail}"
 [ -n "${BROKEN:-}" ] || BROKEN=1 "$0"

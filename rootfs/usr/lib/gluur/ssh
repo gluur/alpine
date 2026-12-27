@@ -9,15 +9,14 @@ gluur_state=/var/lib/gluur/state
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
 WISH=$gluur_state/system/ssh
+DIR=/var/lib/gluur/ssh # host keys, and the keys that may log in as root
 
-import_config() {
-	[ ! -s "/boot/sshd_config" ] || cp "/boot/sshd_config" "/etc/ssh/sshd_config"
+import_keys() {
 	[ -s "/boot/authorized_keys" ] || return 0
-	mkdir -p "/root/.ssh"
-	: >> "/root/.ssh/authorized_keys"
+	: >> "$DIR/authorized_keys"
 	tr -d '\r' < "/boot/authorized_keys" | while read -r key || [ -n "$key" ]; do
-		grep -qxF -- "$key" "/root/.ssh/authorized_keys" ||
-			printf '%s\n' "$key" >> "/root/.ssh/authorized_keys"
+		grep -qxF -- "$key" "$DIR/authorized_keys" ||
+			printf '%s\n' "$key" >> "$DIR/authorized_keys"
 	done
 }
 
@@ -25,7 +24,7 @@ wanted() {
 	if [ ! -e "$WISH" ] && [ ! -L "$WISH" ]; then
 		count_keys "/boot/authorized_keys" > /dev/null
 	elif [ -f "$WISH" ] && [ ! -L "$WISH" ] && [ "$(cat "$WISH")" = on ]; then
-		count_keys "/root/.ssh/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || {
+		count_keys "$DIR/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || {
 			echo "There is no key for SSH"
 			return 1
 		}
@@ -40,12 +39,27 @@ start() {
 			echo "SSH does not start"
 			return 0
 		fi
+		# Once: then the file goes. /boot is read-only otherwise.
+		mount -o remount,rw /boot
 		rm -f "/boot/start_ssh_once"
+		sync
+		mount -o remount,ro /boot
 	fi
-	import_config
-	ssh-keygen -A || return 1 # makes only the keys that are missing
+	import_keys
+	for type in ed25519 ecdsa rsa; do
+		key=$DIR/ssh_host_${type}_key
+		# After a power cut one of the two files may be empty.
+		ssh-keygen -y -P '' -f "$key" > /dev/null 2>&1 || {
+			rm -f "$key" "$key.pub"
+			ssh-keygen -q -t $type -N '' -C '' -f "$key" || return 1
+		}
+	done
+	sync
 	! pidof sshd > /dev/null || return 0
-	/usr/sbin/sshd -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+	set --
+	[ ! -s /boot/sshd_config ] || set -- -f /boot/sshd_config
+	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" -h "$DIR/ssh_host_rsa_key" \
+		-o AuthorizedKeysFile="$DIR/authorized_keys" -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
 }
 
 # Open sessions are processes of another name and stay.

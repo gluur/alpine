@@ -14,7 +14,7 @@ build "$work/b.tar.gz" || fail "$(cat "$work/log")"
 cmp "$work/a.tar.gz" "$work/b.tar.gz" || fail "two builds differ"
 tar -tzf "$work/a.tar.gz" > "$work/list"
 for f in sbin/init bin/bbsuid sbin/openrc usr/sbin/sshd usr/sbin/i2cdetect sbin/mke2fs usr/sbin/parted \
-	usr/sbin/avahi-daemon sbin/wpa_supplicant sbin/devmem etc/init.d/gluur etc/init.d/gluur-mdns usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
+	usr/sbin/avahi-daemon sbin/wpa_supplicant sbin/devmem sbin/gluur-card sbin/gluur-firewall etc/init.d/gluur usr/share/gluur/alpine-version etc/init.d/gluur-mdns usr/share/fw_vcodec/ mnt/system/ko/ lib/modules/; do
 	has "$f"
 done
 ! grep -E '^\./kvmapp|/init\.d/S[0-9]|NanoKVM' "$work/list" || fail "a part of the stock system"
@@ -24,9 +24,14 @@ tar -tvzf "$work/a.tar.gz" ./etc/resolv.conf | grep -q ' -> /run/gluur-net/resol
 tar -xzOf "$work/a.tar.gz" ./etc/shadow | cut -d : -f 2 | grep -qv '^[*!]$' && fail "an account has a password"
 [ "$(tar -tvzf "$work/a.tar.gz" --numeric-owner | awk '$2 != "0/0"' | wc -l)" = 0 ] || fail "files that are not root's"
 
-[ "$(tar -tvzf "$work/a.tar.gz" | grep -cE '^drwxrwxrwt .* \./(var/)?tmp/$')" = 2 ] || fail "mode of /tmp and /var/tmp"
+tar -tvzf "$work/a.tar.gz" | grep -qE '^drwxrwxrwt .* \./tmp/$' || fail "mode of /tmp"
+# The system is read-only: what changes is somewhere else.
+for link in "var/tmp -> ../tmp" "etc/kvm -> ../var/lib/gluur/board" "etc/hosts -> ../run/gluur-hosts" "var/run -> ../run"; do
+	tar -tvzf "$work/a.tar.gz" | grep -qF " ./$link" || fail "link $link"
+done
+[ "$(grep -c '^\./var/lib/gluur/' "$work/list")" = 1 ] || fail "something in /var/lib/gluur"
 
-for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106; do
+for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106 look:8107; do
 	name=gluur-${role%:*} id=${role#*:}
 	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"
 	tar -xzOf "$work/a.tar.gz" ./etc/group | grep -qx "$name:x:$id:" || fail "group $name"

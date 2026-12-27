@@ -1,0 +1,71 @@
+#!/bin/sh
+# Everything that changes is on partition 8, ext4, mounted on /var/lib/gluur:
+# settings, users, SSH keys, versions of the server, logs. The system itself is
+# read-only, and both systems use the same partition.
+#
+# The image has no partition 8. The first start makes the file system, and only
+# then the entry in the partition table, which is one sector. So a partition 8
+# that exists is complete, and nothing here ever formats it.
+#
+# If it cannot be used, the start goes on with an empty folder in RAM, for the
+# network and SSH with the keys of /boot. $LOST tells the others.
+. /usr/lib/gluur/common.sh
+DISK=mmcblk0
+PART=${DISK}p8
+DEV=/dev/$PART
+DIR=/var/lib/gluur
+LABEL=GLUUR-STATE
+START=1216512 # sectors: 594 MiB, behind system b
+COUNT=2097152 # 1 GiB
+export LC_ALL=C
+
+say() { echo "state: $*" | tee /dev/kmsg 2> /dev/null; }
+
+there() { [ -e "/sys/class/block/$PART" ]; }
+
+make() {
+	if [ ! -e "/sys/class/block/${DISK}p7" ]; then
+		say "not made: this card has another layout"
+		return 1
+	fi
+	if [ "$(sectors $DISK size)" -lt $((START + COUNT)) ]; then
+		say "not made: the card is too small, it needs 2 GB"
+		return 1
+	fi
+	say "making the partition"
+	new_file_system $START $COUNT $LABEL && gluur-card link 8 $START $COUNT
+}
+
+repair() {
+	e2fsck -p "$DEV" > /run/gluur-fsck.txt 2>&1
+	[ $? -gt 1 ] || return 0
+	# Nobody is there to answer questions, and without it nobody can log in.
+	say "damaged, repairing all"
+	e2fsck -f -y "$DEV" >> /run/gluur-fsck.txt 2>&1
+	[ $? -le 1 ]
+}
+
+start() {
+	! mountpoint -q $DIR || return 0
+	if { there || make; } && show_node $PART && repair && mount -t ext4 -o nodev,noatime "$DEV" $DIR; then
+		hide_node $PART
+		status=0
+	else
+		say "NOT USED: nothing that changes is stored, and nobody can log in to the page"
+		mount -t tmpfs -o size=32m,mode=755,nodev gluur-state $DIR
+		: > "$LOST"
+		status=1
+	fi
+	(umask 022 && cd $DIR && mkdir -p state versions board log misc seedrng && mkdir -p -m 700 ssh)
+	# Before "identity" knows the name
+	[ -e /run/gluur-hosts ] || printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n' > /run/gluur-hosts
+	return $status
+}
+
+case "${1:-}" in
+start) start ;;
+*)
+	echo "usage: $0 start" >&2
+	exit 2
+	;;
+esac

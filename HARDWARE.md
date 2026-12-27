@@ -50,10 +50,10 @@ board once, as upstream does.
   parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
   `aic8800_bsp` gets `aic_fw_path` for two chips, by the numbers of the SDIO card in
   `/sys/bus/sdio/devices`.
-- `fs`: grows the file system of partition 2 of `/dev/mmcblk0`, not the partition.
-- `data`: makes, formats and mounts partition 4.
+- `state`, `data`: make partitions 8 and 9 of `/dev/mmcblk0`, their file systems and their entries behind the
+  extended partition (305 MiB). Nothing writes to sector 0, to partitions 1 to 7, and to the place of the mark, but an update and `start_ssh_once`.
 - `config`: mounts partition 3, and removes imported files from it.
-- `/dev/watchdog` is not used.
+- `gluur-card guard`: feeds `/dev/watchdog` from `soph_wdt`, with 60 seconds. It runs until the device restarts.
 
 ## Left out on purpose
 

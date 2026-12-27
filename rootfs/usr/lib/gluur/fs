@@ -1,32 +1,17 @@
 #!/bin/sh
-# The size of the system, /boot and configfs. /data: see the script "data".
+# /boot and configfs. The partition for what changes: "state". /data: "data".
 . /usr/lib/gluur/common.sh
 DISK=mmcblk0
 
 mounted() { mountpoint -q "$1"; }
 
-# The image has a small file system in a partition of 2 GB. It grows once, to
-# the end of the partition; the partition itself never changes. After a power
-# cut the next start goes on.
-grow_root() {
-	is_root_device ${DISK}p2 || return 0
-	have=$(dumpe2fs -h "/dev/${DISK}p2" 2> /dev/null | sed -n 's/^Block count: *//p')
-	room=$(sectors ${DISK}p2 size)
-	# In blocks of 4096 bytes, with 8 MB of slack.
-	[ -n "$have" ] && [ $((have * 8 + 16384)) -lt "$room" ] || return 0
-	echo "growing the system to $((room / 2048)) MB"
-	resize2fs "/dev/${DISK}p2" > /dev/null 2>&1 &
-}
-
 case "${1:-}" in
 start)
-	mkdir -p "/boot" "/etc/kvm"
-	mounted /boot || mount -t vfat "/dev/${DISK}p1" "/boot" || echo "no /boot" >&2
+	# Read-only: the boot loader is there, and a damaged one needs a new card.
+	mounted /boot || mount -t vfat -o ro,nosuid,nodev,noexec "/dev/${DISK}p1" "/boot" || echo "no /boot" >&2
 	# The server makes its USB device in configfs.
 	mounted /sys/kernel/config || mount -t configfs configfs "/sys/kernel/config"
 	mounted /sys/kernel/debug || mount -t debugfs debugfs "/sys/kernel/debug"
-
-	grow_root
 
 	mounted /sys/kernel/config
 	;;
