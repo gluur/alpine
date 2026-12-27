@@ -4,8 +4,8 @@ It is a part of [Gluur](https://gluur.github.io), open source software to see an
 control a computer from a browser.
 
 > [!WARNING]
-> **This has never started on a real board**, only in a virtual machine. State:
-> 2026-12-27. The server, `gluur/server`, is not public yet.
+> This is a test version. v0.1.0-rc.1 runs on a NanoKVM PCIe since 2026-12-27, with the network, the display and SSH.
+> It has not started on a NanoKVM Cube or Lite, and Wi-Fi has not been tried with a chip. The server, `gluur/server`, is not public yet.
 
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
