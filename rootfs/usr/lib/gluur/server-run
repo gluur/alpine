@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Runs the server and starts it again when it ends, later each time. SIGTERM
 # ends both. Only one server may use the video hardware, so this first waits for
 # all processes of the last one.

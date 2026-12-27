@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Everything that changes is on partition 8, ext4, mounted on /var/lib/gluur:
 # settings, users, SSH keys, versions of the server, logs. The system itself is
 # read-only, and both systems use the same partition.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Takes over the settings that the owner put on the small FAT partition GLUUR
 # (partition 3), before network, SSH and server start. See "Configuration
 # partition" in the README.

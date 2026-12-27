@@ -1,5 +1,12 @@
 # Gluur on Alpine Linux
 
+It is a part of [Gluur](https://gluur.github.io), open source software to see and
+control a computer from a browser.
+
+> [!WARNING]
+> **This has never started on a real board**, only in a virtual machine. State:
+> 2026-12-27. The server, `gluur/server`, is not public yet.
+
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
 userland and works with the vendor's 5.10.4 kernel or our 5.10.276.
@@ -18,7 +25,7 @@ On x86-64 Linux, without root rights:
     CC="zig cc -target riscv64-linux-musl -mcpu=baseline_rv64" ./build.sh
     APK=/path/to/apk.static ./build-rootfs.sh out/rootfs.tar.gz
 
-These files are not in the archive. The `image` repository adds them.
+These files are not in the archive. `gluur/gluur` adds them.
 `--vendor VENDOR` does it here, for all but the server; the head of
 `build-rootfs.sh` says how:
 
@@ -78,8 +85,8 @@ whatever happens to the modules or the board detection.
 ## What changes, and what does not
 
 The system is a read-only squashfs file system. An update of the whole system
-writes a second one beside it, and the boot loader chooses, see the `image`
-repository. So nothing that somebody installs or edits in the system could stay.
+writes a second one beside it, and the boot loader chooses, see
+[`gluur/gluur`](https://github.com/gluur/gluur). So nothing that somebody installs or edits in the system could stay.
 There is no layer over `/` or `/etc` that hides this: each file that changes has
 its place.
 
@@ -236,7 +243,7 @@ The host never sees the partition as a disk: its name in `/dev` goes away while
 
 ## The server
 
-The server is one program, `/usr/bin/gluur`, which the `image` repository adds.
+The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 
 - `server-run` starts `gluur run` with HTTPS on port 443, `--network on`, the
   images in `/data/images` and the updates in `/var/lib/gluur/versions`. The board
@@ -269,7 +276,7 @@ The server is one program, `/usr/bin/gluur`, which the `image` repository adds.
 
 ## For an SD card image
 
-The `image` repository makes one. What it relies on:
+`gluur/gluur` makes one. What it relies on:
 
 | Partition (MBR) | File system | Contents |
 |---|---|---|
@@ -305,11 +312,12 @@ The `image` repository makes one. What it relies on:
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
     ROOT=DIR tests/server/run.sh        # starting the server again, and who has the network
+    tests/udhcpc/run.sh                 # what udhcpc's answers do to address, routes and names
     tests/tools/run.sh                  # the mark, new partitions, the firewall
     tests/rootfs.sh                     # contents of the archive
 
 They run on x86-64 with stand-ins for the hardware. The riscv64 system is
-started in QEMU by the tests in `images/nanokvm/tests` of the `image` repository.
+started in QEMU by the tests in `images/nanokvm/tests` of `gluur/gluur`.
 
 ## License
 
@@ -325,7 +333,6 @@ BSD-3-Clause, see `LICENSE`. These files are GPL-3.0-only, see
 | `rootfs/usr/lib/gluur/ssh` | `S50sshd` |
 | `rootfs/usr/lib/gluur/fs` | `S01fs` |
 | `rootfs/usr/lib/gluur/mdns` | `S50avahi-daemon` |
-| `rootfs/usr/lib/gluur/udhcpc.script` | The script for `udhcpc` in Alpine Linux |
 | `tests/services/upstream/` | The originals of `S00kmod` and `S15kvmhwd` |
 
 The packages of Alpine Linux in the archive have licenses of their own.

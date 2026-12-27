@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
 description="Hostname and MAC address from the chip's number"
 
 depend() {

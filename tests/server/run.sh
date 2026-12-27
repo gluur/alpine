@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Runs server-run and net-guard with a stand-in for the server. ROOT and CC
 # as in tests/boot/run.sh.
 set -eu

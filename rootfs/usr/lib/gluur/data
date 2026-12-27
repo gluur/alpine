@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The data partition: the rest of the card behind partition 8, ext4, on /data.
 #
 # data start   make it if there is none, check it and mount it

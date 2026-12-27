@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # gluur-card on a plain file, and gluur-firewall in a network of its own. CC is
 # a compiler for this machine that can link statically.
 # shellcheck disable=SC2015 # "a && b || fail": fail does not return
@@ -21,7 +22,7 @@ truncate -s 640M "$GLUUR_CARD"
 is "no mark" "$(card mark || :)" "0 - -"
 card mark a no
 is "the first one" "$(card mark) $(copy $second | tr -d '\0')" "1 a no "
-# As mark.py of the image repository writes it
+# As mark.py of gluur/gluur writes it
 is "format" "$(copy $first | od -An -v -tx1 | tr -d ' \n' | sed 's/0*$//')" 1dc61267676c7575725f6d61726b3d3100676c7575725f6e3d30783100676c7575725f6b6565703d6100676c7575725f6f6e63653d6e6f
 card mark a yes
 is "the other place" "$(card mark), $(copy $first | tr '\0' ' ' | cut -c 18-28)" "2 a yes, gluur_n=0x1"

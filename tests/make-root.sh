@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # make-root.sh DIRECTORY   an x86-64 root for the tests, with strace and a DHCP server.
 # APK is apk.static, CACHE a directory for downloads.
 set -eu

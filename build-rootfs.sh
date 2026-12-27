@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Makes an Alpine Linux root file system for Gluur as a tar archive.
 #
 #   build-rootfs.sh [--vendor DIR] [--cache DIR] OUTPUT.tar.gz

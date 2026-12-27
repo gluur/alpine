@@ -1,4 +1,5 @@
-# Settings of the server. The README of the alpine repository explains them.
+# SPDX-License-Identifier: BSD-3-Clause
+# Settings of the server. The README of gluur/alpine explains them.
 # This file is read-only. Other values go into /var/lib/gluur/gluur.conf, in the
 # same form; they stay after an update of the system.
 

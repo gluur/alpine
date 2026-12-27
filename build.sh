@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Builds the static riscv64 programs of tools/ into out/. CC must be a compiler for
 # riscv64 musl; with zig 0.17.1:
 #   CC="zig cc -target riscv64-linux-musl -mcpu=baseline_rv64"

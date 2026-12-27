@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Runs the scripts of the root file system in throw-away copies of it, next to
 # upstream's own scripts (tests/services/upstream, unchanged). Hardware is
 # plain files; strace records the commands and the writes in order.
@@ -213,7 +214,7 @@ done
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
 tracer=
-# --- file systems, with stand-ins for the programs that need a real card. images/nanokvm/tests of the image repository does this for real.
+# --- file systems, with stand-ins for the programs that need a real card. images/nanokvm/tests of gluur/gluur does this for real.
 fs_root() { # partitions "name:start:size"
 	new_root mke2fs mount umount sync e2fsck blockdev mknod logger
 	stub mountpoint <<-EOF
@@ -532,7 +533,7 @@ eth_case "10.7.0.30/99" 10.7.0.30/16 10.7.0.1 10.7.0.1
 echo "ok: eth: DHCP, fixed address, address in use skipped, computed gateway, name servers of the owner; resolv.conf stays a link"
 
 # --- settings from the configuration partition. The card is a folder here and the
-# program is made up; tests/qemu.py of the image repository does it for real.
+# program is made up; tests/qemu.py of gluur/gluur does it for real.
 conf_root() {
 	new_root sync logger
 	mkdir -p "$r/card" "$r/sys/class/block/mmcblk0p3" "$r/dev" "$r/var/lib" "$r/run"

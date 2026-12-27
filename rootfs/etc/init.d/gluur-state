@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
 description="The partition for settings, keys and logs"
 
 depend() {

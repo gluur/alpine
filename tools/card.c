@@ -6,7 +6,7 @@
 //   gluur-card link NUMBER START COUNT   adds logical partition 8 or 9, in sectors, behind the one before it
 //   gluur-card guard                     see guard() below
 //
-// The format of the mark: images/nanokvm/mark.py in the image repository.
+// The format of the mark: images/nanokvm/mark.py in gluur/gluur.
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/blkpg.h>

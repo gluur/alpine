@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The server manages the network. If it is not there for a minute, because
 # it does not start or gave up the network, this brings up Ethernet with "eth",
 # so that the device can be reached over SSH.

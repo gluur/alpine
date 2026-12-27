@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # resolv < lines   sets the name servers, when "eth" runs without the server.
 #
 # /etc/resolv.conf is a link into RAM. If the owner chose servers in

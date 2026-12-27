@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What has to be in place before the server starts.
 . /usr/lib/gluur/common.sh
 

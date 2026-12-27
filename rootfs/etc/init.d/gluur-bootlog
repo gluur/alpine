@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
 description="Second part of the start log in /var/lib/gluur/log"
 
 depend() {

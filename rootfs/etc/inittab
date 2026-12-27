@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Before everything else, and once more if it should end; the second one waits.
 ::sysinit:/sbin/gluur-card guard &
 ::sysinit:/sbin/openrc sysinit

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Runs shellcheck on every script. OpenRC services use "local" and variables that
 # only OpenRC reads.
 set -eu

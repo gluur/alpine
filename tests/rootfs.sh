@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Builds the riscv64 archive twice, without and with stand-ins for the files
 # that are not ours, and looks inside. APK and CACHE as in make-root.sh.
 set -eu

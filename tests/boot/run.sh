@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Starts the root file system's OpenRC in containers of its own, as init would:
 # sysinit, boot, default, and then shutdown. The scripts that touch hardware are
 # replaced by ones that note their name; fs, ssh, mdns and the services of

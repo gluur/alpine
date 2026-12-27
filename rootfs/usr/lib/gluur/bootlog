@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Keeps a log of each start, for boards without a serial console:
 # /var/lib/gluur/log/start-NNNN.txt, the last ten. Both systems write there.
 #
