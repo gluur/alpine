@@ -47,6 +47,7 @@ cat > "$r/init.sh" <<-'EOF'
 	openrc sysinit; openrc boot; openrc default
 	sleep 2
 	echo "== status"; rc-status -a
+	pkill -f 'bootlog wait'; sleep 1 # it ends by itself after three minutes
 	echo "== crashed"; rc-status --crashed
 	echo "== log"; logread | grep "hello from"
 	logread | grep avahi
@@ -99,6 +100,8 @@ sed '1,/^shutdown$/d' "$work/order" | grep -q '^stop gluur signal=15' || fail "s
 grep -q 'hello from gluur' "$work/log" || fail "the server's output is not in the log"
 grep -q '^avahi runs, name: .*No such file' "$work/log" || fail "no avahi, or a name without a network: $(grep '^avahi runs' "$work/log")"
 ! sed -n '/^== status/,/^== crashed/p' "$work/log" | sed -n '/boot$/,$p' | grep stopped || fail "services did not start"
+crashed=$(sed -n '/^== crashed/,/^== log/p' "$work/log" | grep -v '^==\|^ *klogd *$' | grep . || :) # no kernel messages in here
+[ -z "$crashed" ] || fail "OpenRC calls these crashed: $crashed"
 grep -q '^restart status 0' "$work/log" || fail "restart fails"
 grep -q 'resolv.conf -> /run/gluur-net/resolv.conf' "$work/log" && grep -qx 'nameserver 192.0.2.1' "$work/log" || fail "resolv.conf"
 grep -q '^######## end of the start' "$r/var/lib/gluur/log/start-0001.txt" && grep -q '^ gluur .*started' "$r/var/lib/gluur/log/start-0001.txt" ||

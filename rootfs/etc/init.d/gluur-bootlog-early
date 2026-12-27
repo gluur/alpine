@@ -11,7 +11,8 @@ start() {
 	ebegin "Writing the start log"
 	/usr/lib/gluur/bootlog early
 	eend $? || return 0
-	start-stop-daemon --start --background --make-pidfile --pidfile /run/gluur-bootlog.pid \
-		--exec /usr/lib/gluur/bootlog -- wait
+	# Not with start-stop-daemon: this one ends by itself after three minutes, and
+	# OpenRC would then call the service crashed.
+	setsid /usr/lib/gluur/bootlog wait < /dev/null > /dev/null 2>&1 &
 	return 0
 }
