@@ -309,8 +309,8 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
-- It defines the USB device for the host. `gluur_usb_id` is empty, so **the host sees no keyboard, mouse and drive** until
-  somebody puts in a USB number that they may use.
+- It defines the USB device for the host. `gluur_usb_id` is empty in this archive, and the build of the image puts the number
+  in. **Without a number the host sees no keyboard, mouse and drive.**
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
   network process is not there for a minute, Ethernet starts with `eth`, that is
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not

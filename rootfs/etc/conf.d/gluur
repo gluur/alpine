@@ -3,7 +3,8 @@
 # This file is read-only. Other values go into /var/lib/gluur/gluur.conf, in the
 # same form; they stay after an update of the system.
 
-# Where the server listens: HTTPS (TCP), and WebRTC (UDP). This is IPv4 only.
+# Where the server listens: HTTPS (TCP). This is IPv4 only. The picture over
+# WebRTC uses UDP port 8443.
 # [::]:443 is IPv6 and IPv4. With IPv6 there is often no NAT, so if your router
 # does not block connections from outside, the page can then be reached from the
 # internet. The first one who opens it becomes the administrator, unless there
@@ -12,8 +13,9 @@ gluur_listen=0.0.0.0:443
 # Its installed updates
 gluur_versions=/var/lib/gluur/versions
 # The numbers of its USB device, such as 1234:abcd. Use only numbers that you
-# may use. 1209:0001 is for private tests only and never for a release. Empty:
-# the host sees no keyboard, mouse and drive.
+# may use. The build of the image puts one in here. 1209:0001 is for private
+# tests only and never for a release. Empty: the host sees no keyboard, mouse
+# and drive.
 gluur_usb_id=
 # Empty: from the type that "board" found
 gluur_board=
