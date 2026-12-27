@@ -13,8 +13,12 @@ start() {
 		einfo "Wi-Fi is off (/boot/no-wifi)"
 		return 0
 	fi
-	/usr/lib/gluur/kmod wifi
-	local i=0
+	local i=0 status=0
+	/usr/lib/gluur/kmod wifi || status=$?
+	if [ $status = 3 ]; then
+		einfo "No Wi-Fi chip"
+		return 0
+	fi
 	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 5 ]; do
 		sleep 1
 		i=$((i + 1))

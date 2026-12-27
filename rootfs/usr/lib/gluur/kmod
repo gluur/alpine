@@ -29,6 +29,23 @@ aic8800() {
 	done
 }
 
+# Whether there is a chip. Only after a request the bus looks for one. That is also
+# all that the driver of the AIC8800 does before it waits, and without a chip it
+# leaves errors in the log.
+chip() {
+	rescan=
+	for f in /sys/class/mmc_host/*/rescan; do [ ! -e "$f" ] || rescan=$f; done
+	[ -n "$rescan" ] || return 0 # another kernel, so let the drivers look
+	i=0
+	echo 1 > "$rescan" || return 0
+	while [ $i -lt 5 ]; do
+		for card in /sys/bus/sdio/devices/*; do [ ! -e "$card" ] || return 0; done
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
 case "${1:-}" in
 start)
 	load soph_sys
@@ -61,6 +78,7 @@ start)
 	load soph_wiegand
 	;;
 wifi)
+	chip || exit 3
 	load cfg80211
 	aic8800
 	if [ -n "$folder" ] && module_has_parameter "$(module_file aic8800_bsp)" aic_fw_path; then

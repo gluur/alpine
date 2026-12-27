@@ -50,6 +50,8 @@ board once, as upstream does.
   parameter; without it our 5.10.276 module uses GPIO 353 as a sensor reset.
   `aic8800_bsp` gets `aic_fw_path` for two chips, by the numbers of the SDIO card in
   `/sys/bus/sdio/devices`.
+  Before that, `kmod wifi` writes to `rescan` of the Wi-Fi's host in `/sys/class/mmc_host`, as the driver does. If no card is there after
+  5 seconds, no Wi-Fi driver is loaded. **Not tried with a chip.**
 - `state`, `data`: make partitions 8 and 9 of `/dev/mmcblk0`, their file systems and their entries behind the
   extended partition (305 MiB). Nothing writes to sector 0, to partitions 1 to 7, and to the place of the mark, but an update and `start_ssh_once`.
 - `config`: mounts partition 3, and removes imported files from it.
