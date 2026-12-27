@@ -92,17 +92,16 @@ end_sessions() {
 # Puts sshd in the state that the files want.
 set_ssh() {
 	running=no
-	! pidof sshd > /dev/null || running=yes
+	! sshd_runs || running=yes
 	if /usr/lib/gluur/ssh wanted; then
 		rm -f $ONCE
 		if [ $running = no ]; then
-			/usr/lib/gluur/ssh start || return 1
+			/usr/lib/gluur/ssh start || { say "SSH: sshd does not start"; return 1; }
 			say "SSH: on"
 		elif [ "$(sshd_rules)" != "$(cat $RULES 2> /dev/null)" ]; then
-			/usr/lib/gluur/ssh restart || return 1
+			/usr/lib/gluur/ssh restart || { say "SSH: sshd does not start again"; return 1; }
 		fi
-		pidof sshd > /dev/null
-		return
+		return 0
 	fi
 	# Somebody started it for this time only, and nobody has said "off" since then.
 	if [ $running = yes ] && [ "$(cat $ONCE 2> /dev/null)" = "$(wish_now)" ]; then

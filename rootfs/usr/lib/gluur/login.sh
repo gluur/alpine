@@ -7,7 +7,15 @@ SHADOW=/run/gluur-shadow          # /etc/shadow is a link to it
 SYSTEM=/run/gluur-system          # for root only
 # shellcheck disable=SC2034 # used by the others
 RULES=$SYSTEM/rules ONCE=$SYSTEM/once
+SSHD_PID=$SYSTEM/sshd.pid # sshd writes it when it listens, and removes it at its end
 [ -d $SYSTEM ] || mkdir -m 700 $SYSTEM
+
+# Whether sshd listens. Not with pidof: sshd forks twice when it starts. A list of
+# the processes made in between has only the one that is gone a moment later.
+sshd_runs() {
+	read -r pid 2> /dev/null < $SSHD_PID && [ -n "$pid" ] &&
+		[ "$(cat "/proc/$pid/comm" 2> /dev/null)" = sshd ]
+}
 
 # Which file "ssh" is there now: another one after each change of the server.
 wish_now() { stat -c '%i %Y' "$gluur_state/system/ssh" 2> /dev/null || echo none; }

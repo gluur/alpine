@@ -251,6 +251,49 @@ wait "$p1" && wait "$p2" && sshd_of_root || fail "$step: on and off"
 [ "$(pgrep -x sshd | wc -l)" = 1 ] || fail "$step: $(pgrep -x sshd | wc -l) times sshd"
 echo "ok: without a shadow file no password works; several changes at once end with the last one"
 
+step="busy"
+# Somebody connects all the time, each time from another address.
+(
+	i=0
+	while [ ! -e "$work/quiet" ]; do
+		i=$((i + 1))
+		ssh -F /dev/null -b "127.2.$((i / 200)).$((i % 200 + 1))" -o BatchMode=yes -o PubkeyAuthentication=no -o StrictHostKeyChecking=no \
+			-o UserKnownHostsFile=/dev/null root@127.0.0.1 true > /dev/null 2>&1 || :
+	done
+	echo $i > "$work/connected"
+) &
+busy=$!
+round=0
+while [ $round -lt "${ROUNDS:-100}" ]; do
+	round=$((round + 1))
+	# From none to one, as for the first administrator, from one to another, and back to none.
+	case $((round % 3)) in 1) new=$H1 ;; 2) new=$H2 ;; *) new='!' ;; esac
+	password_file "$new"
+	gives 0 changed
+	sshd_of_root || fail "$step: $round: no sshd"
+	[ "$new" != '!' ] || new='*'
+	[ "$(shadow)" = "$new" ] || fail "$step: $round: another password"
+done
+: > "$work/quiet"
+wait $busy
+echo "ok: $round changes of the password while somebody else connected $(cat "$work/connected") times"
+
+step="sshd that does not start"
+password_file "$H1"
+gives 0 changed
+printf '#!/bin/sh\nexit 1\n' > "$work/no-sshd"
+chmod 755 "$work/no-sshd"
+mount --bind "$work/no-sshd" "$r/usr/sbin/sshd"
+password_file "!"
+gives 1 changed
+[ "$(shadow)" = "*" ] || fail "$step: the old password stays"
+logs | grep -q "SSH: sshd does not start again" || fail "$step: not in the log"
+umount "$r/usr/sbin/sshd"
+password_file "$H3"
+gives 0 changed
+yes_ with_password "$P3"
+echo "ok: when sshd does not start, that is an error and in the log, and the old password is gone"
+
 step="off"
 open_session
 wish off

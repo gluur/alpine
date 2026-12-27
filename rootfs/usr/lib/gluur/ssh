@@ -62,19 +62,37 @@ start() {
 		}
 	done
 	sync
-	! pidof sshd > /dev/null || return 0
+	! sshd_runs || return 0
 	set --
 	[ ! -s /boot/sshd_config ] || set -- -f /boot/sshd_config
 	# Sessions get this too, and so does every service that somebody restarts there.
 	umask 022
 	sshd_rules > "$RULES"
+	rm -f "$SSHD_PID"
 	# shellcheck disable=SC2046 # options without spaces
 	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" \
-		-o AuthorizedKeysFile="$DIR/authorized_keys" $(sshd_rules)
+		-o AuthorizedKeysFile="$DIR/authorized_keys" -o PidFile="$SSHD_PID" $(sshd_rules) || return 1
+	# It is in the background before it listens.
+	tries=0
+	until sshd_runs; do
+		tries=$((tries + 1))
+		[ $tries -le 100 ] || { echo "sshd does not listen"; return 1; }
+		sleep 0.1
+	done
 }
 
 # Open sessions are processes of another name and stay.
-stop() { killall sshd 2> /dev/null || :; }
+stop() {
+	killall sshd 2> /dev/null || :
+	tries=0
+	# pidof also finds one that somebody started in another way.
+	while sshd_runs || pidof sshd > /dev/null; do
+		tries=$((tries + 1))
+		[ $tries -le 50 ] || { killall -9 sshd 2> /dev/null || :; break; }
+		sleep 0.1
+	done
+	rm -f "$SSHD_PID"
+}
 
 case "${1:-}" in
 start) start ;;
@@ -84,7 +102,6 @@ stop)
 	;;
 restart | reload)
 	stop
-	sleep 1
 	start
 	;;
 wanted) wanted > /dev/null ;;
