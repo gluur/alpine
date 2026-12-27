@@ -793,6 +793,7 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 printf '%s\r\n' "$(cat "$work/key.pub")" > "$r/keys"
 # A remount with the options from /proc/mounts fails here: tmpfs shows the user outside of this machine.
 mkdir -p "$r/stub"
+# shellcheck disable=SC2016
 printf '#!/bin/sh\nexec /bin/mount -t tmpfs "$1" "$2" boot "$3"\n' > "$r/stub/mount"
 chmod 755 "$r/stub/mount"
 cat > "$r/ssh.sh" <<-EOF
