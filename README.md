@@ -8,7 +8,7 @@ control a computer from a browser.
 
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
-userland and works with the vendor's 5.10.4 kernel or our 5.10.276.
+userland and works with our Linux 7.3, our 5.10.276 and the vendor's 5.10.4.
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
@@ -83,7 +83,10 @@ server starts become children of the server, and `sshd` must outlive it.
   `/usr/lib/gluur/login.sh`. `/boot/sshd_config` takes the place of
   `/etc/ssh/sshd_config`, but not of these rules, except for its `Match` blocks.
 - The host keys are made when SSH starts for the first time, in
-  `/var/lib/gluur/ssh`: Ed25519 and ECDSA.
+  `/var/lib/gluur/ssh`: Ed25519, and ECDSA with P-384. An ECDSA key with another
+  curve is replaced once. OpenSSH shows and keeps the Ed25519 key, so it does not
+  notice that. A program that knows only the older ECDSA key asks, or refuses, until
+  the entry of the device is taken out of its list.
 - `/boot/start_ssh_once` starts SSH for one start of the device, or until somebody
   switches it on or off.
 
@@ -197,20 +200,44 @@ The boot loader says in `/proc/cmdline` which system runs (`gluur.system=a` or
 `b`), and why: `gluur.start=kept`, `trial` or `other`.
 
 `gluur-card guard` runs from the first moment, started by init and not as a
-service:
+service. It is the only program that has the hardware watchdog, and it starts before
+any module is loaded:
 
 - A system on trial stays as soon as its server has started without a fault; nobody has to
   log in. The server then writes the mark that keeps this system, or makes
   `/run/gluur-system-stays` if it cannot store that. It gives up earlier than the guard.
 - The guard is there for a server that does not run or hangs. On a trial it waits 15 minutes
   for one of the two. Without them it restarts the
-  device, in order, and by force after two more minutes. The boot loader then starts the
-  system before. When the start is no trial, it does nothing of this.
-- It feeds the hardware watchdog as soon as `soph_wdt` is loaded. If the kernel
-  or this program hangs, the device restarts after about a minute.
+  device, in order, and by force after three more minutes. The boot loader then starts the
+  system before.
+- In the system that is kept, it restarts the device once, in order, if the server runs but
+  does not answer for 10 minutes. It makes a note of that, `/var/lib/gluur/server-hung`,
+  and there is no second restart until the server has answered for half an hour. An answer is
+  the beginning of a TLS connection to the address in `/run/gluur-server`. The time does
+  not count while an update is installed or many programs are connected, and in any doubt
+  the device goes on. `gluur-card answers ADDRESS PORT` asks once.
+- It feeds the watchdog every 5 seconds, with 60 seconds of room. If the kernel
+  or this program hangs, the device restarts by itself.
+
+| What happens | What the guard does |
+|---|---|
+| Somebody stops or restarts the server, or it crashes and starts again | Nothing |
+| No administrator yet, the card is full, or somebody works over SSH | Nothing: the server answers |
+| The first start is slow | It feeds from the first seconds on, whatever the services do |
+| The modules cannot be loaded | It feeds all the same |
+
+Linux 7.3 starts the watchdog of the chip with its first instructions, and feeds it for 180
+seconds until a program does. So a system without the guard restarts again and
+again. With Linux 5.10 the watchdog starts with the module `soph_wdt`.
+
+Two processes `gluur-card guard` are there from the start, and a third in a system that
+is kept. The first has the watchdog. The second waits, and takes over within 5
+seconds if the first one ends. The third asks the server, and may hang without harm.
 
 A restart by `reboot` also comes to an end when a service hangs: init waits 90
-seconds, then stops all programs, and the watchdog restarts the device if that hangs.
+seconds, then stops all programs. The guard feeds on until then. If it takes longer than
+three minutes the guard restarts the device by force, and if that hangs the watchdog does.
+The file systems keep a journal, so they are whole after that.
 
 `gluur-card mark` prints the mark: a number, the kept system, and whether the
 other one starts once.
