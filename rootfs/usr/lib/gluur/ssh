@@ -53,12 +53,23 @@ start() {
 	fi
 	import_keys
 	# No RSA: making that key can take longer than the web page waits.
+	# ECDSA is there for clients that do not know Ed25519.
 	for type in ed25519 ecdsa; do
 		key=$DIR/ssh_host_${type}_key
+		# A key with P-256 is replaced, once. An older system takes the new one too.
+		if [ $type = ecdsa ] && ssh-keygen -y -P '' -f "$key" 2> /dev/null | grep -q '^ecdsa-sha2-nistp256 '; then
+			rm -f "$key.new" "$key.new.pub"
+			ssh-keygen -q -t ecdsa -b 384 -N '' -C '' -f "$key.new" && sync && rm -f "$key.pub" &&
+				mv "$key.new" "$key" && mv "$key.new.pub" "$key.pub" || return 1
+			echo "The ECDSA host key is a new one, with P-384"
+		fi
 		# After a power cut one of the two files may be empty.
 		ssh-keygen -y -P '' -f "$key" > /dev/null 2>&1 || {
 			rm -f "$key" "$key.pub"
-			ssh-keygen -q -t $type -N '' -C '' -f "$key" || return 1
+			bits=
+			[ $type != ecdsa ] || bits='-b 384'
+			# shellcheck disable=SC2086 # two words
+			ssh-keygen -q -t $type $bits -N '' -C '' -f "$key" || return 1
 		}
 	done
 	sync
