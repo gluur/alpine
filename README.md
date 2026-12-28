@@ -204,6 +204,11 @@ becomes administrator.** A new image makes the partition anew.
 
 `/boot` is mounted read-only. Only `start_ssh_once` is removed there.
 
+**Whoever has the card has the device.** The card is not encrypted. Another computer
+can read the users, the hashes, the key of the certificate, the Wi-Fi password and
+the SSH host keys on it, and change the system. Before you give a card or a device
+away, erase the whole card: writing the image again leaves old data behind it.
+
 ## Two systems, the guard and the watchdog
 
 The boot loader says in `/proc/cmdline` which system runs (`gluur.system=a` or
