@@ -5,9 +5,9 @@
 
 # Four hexadecimal digits that stay the same for this board, from the chip's
 # number. Upstream derives the MAC address from the same digits. Empty if the
-# number cannot be read.
+# number cannot be read: it comes from the module soph_base.
 uid_hash() {
-	[ -r "/sys/class/cvi-base/base_uid" ] || return 0
+	grep -q '[1-9a-f]' "/sys/class/cvi-base/base_uid" 2> /dev/null || return 0
 	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
 }
 
@@ -29,16 +29,35 @@ set_hostname() {
 	echo "hostname: $new"
 }
 
+# The address for a start without the chip's number, so that a fault of a video
+# module does not change it: that of the last start. Then the one that belongs
+# to the hostname, if that was made from the number. Then the one that eth0 has,
+# which the kernel may have made up.
+last_mac() {
+	last=$(first_line $kept) || last=
+	digits=$(first_line /var/lib/gluur/hostname | sed -n 's/^.*-\([0-9a-f]\{4\}\)$/\1/p')
+	is_mac "$last" || [ -z "$digits" ] || last=48:da:35:6f:${digits%??}:${digits#??}
+	is_mac "$last" || last=$(first_line /sys/class/net/eth0/address)
+	echo "$last"
+}
+
 set_mac() {
+	kept=/var/lib/gluur/mac
 	# Upstream tests for eth.mac but reads ethmac.
 	mac=$(first_line "/boot/eth.mac") || mac=
 	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
 	if ! is_mac "$mac"; then
-		if [ -z "$hash" ]; then
-			ip link set eth0 up
-			return 1
+		if [ -n "$hash" ]; then
+			mac=48:da:35:6f:${hash%??}:${hash#??}
+		else
+			mac=$(last_mac)
+			echo "the number of the chip is missing, so eth0 keeps its last address" >&2
+			if ! is_mac "$mac"; then
+				ip link set eth0 up
+				return 1
+			fi
 		fi
-		mac=48:da:35:6f:${hash%??}:${hash#??}
+		[ "$(first_line $kept)" = "$mac" ] || put "$mac" $kept
 	fi
 	ip link set eth0 down
 	ip link set eth0 address "$mac"

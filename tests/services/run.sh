@@ -445,6 +445,33 @@ grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/var/lib/gluur
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
 echo "ok: hostname and MAC address"
 
+# --- the number of the chip is missing, because a video module did not load
+uid=$r/sys/class/cvi-base/base_uid
+is_address() { # address, what
+	trace /usr/lib/gluur/identity > "$work/b"
+	grep -q "\"address\", \"$1\"" "$work/b" || fail "MAC address, $2: $(cat "$work/b" "$work/log")"
+}
+new_root ip hostname
+mkdir -p "$r/sys/class/net/eth0"; echo ae:93:16:84:15:9a > "$r/sys/class/net/eth0/address"
+is_address "$mac" "with the number"
+mv "$uid" "$work/uid"
+is_address "$mac" "without the number"
+[ "$(cat "$r/var/lib/gluur/hostname")" = "gluur-$hash" ] || fail "hostname without the number"
+echo "UID: 00000000_00000000" > "$uid"
+is_address "$mac" "the number is only zeros"
+rm "$r/var/lib/gluur/mac" "$uid"
+is_address "$mac" "the first start of this version, only the hostname is there"
+echo damaged > "$r/var/lib/gluur/mac"
+is_address "$mac" "a damaged file"
+rm "$r/var/lib/gluur/mac" "$r/var/lib/gluur/hostname"
+is_address ae:93:16:84:15:9a "a new device"
+echo 02:00:00:00:00:02 > "$r/sys/class/net/eth0/address"
+is_address ae:93:16:84:15:9a "a new device, second start"
+cp "$work/uid" "$uid"
+is_address "$mac" "the number is back"
+grep -q '^	need .*gluur-kmod' "$r/etc/init.d/gluur-identity" || fail "gluur-identity does not wait for the modules"
+echo "ok: without the number of the chip eth0 keeps its address, also at the first start of this version"
+
 # --- the name for mDNS, with a stand-in for avahi that finds "gluur" taken
 new_root hostname
 sed -i 's/^STEP=30 /STEP=1 /' "$r/usr/lib/gluur/mdns"

@@ -176,6 +176,7 @@ its place.
 | SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
 | time servers | `/var/lib/gluur/state/system/time` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
+| MAC address of `eth0` | `/var/lib/gluur/mac`, for a start in which the number of the chip cannot be read |
 | name in the network | `/var/lib/gluur/mdns-name` |
 | type of the board, version of the HDMI chip | `/var/lib/gluur/board`, with the link `/etc/kvm` |
 | start logs | `/var/lib/gluur/log` |
