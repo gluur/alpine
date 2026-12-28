@@ -18,6 +18,7 @@ trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 r=$work/root
 U=/upstream
+release=5.10.0-test # of the kernel, for the scripts
 
 new_root() {
 	rm -rf "$r"
@@ -32,6 +33,7 @@ new_root() {
 	chmod 755 "$r"/upstream/*
 	echo "UID: 01234567_89abcdef" > "$r/sys/class/cvi-base/base_uid"
 	: > "$r/proc/cviusb/otg_role"
+	echo "echo $release" | stub uname
 	for name in "$@"; do
 		printf '#!/bin/sh\nexit 0\n' > "$r/stubs/$name"
 		chmod 755 "$r/stubs/$name"
@@ -85,7 +87,7 @@ trace() {
 		-e 's|^[0-9]* *write([0-9]*<\(/sys/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/var/lib/gluur/board/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/proc/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' "$r/trace" |
-		sed 's/, 0x[0-9a-f]* .*$//'
+		sed -e 's/, 0x[0-9a-f]* .*$//' -e '/^run "uname"/d'
 }
 
 same() { diff "$work/a" "$work/b" > "$work/diff" || { cat "$work/diff"; fail "$1"; }; }
@@ -99,12 +101,27 @@ same "kernel modules"
 [ "$(wc -l < "$work/a")" -gt 20 ] || fail "no modules in the trace"
 echo "ok: kmod loads the $(wc -l < "$work/a") modules of S00kmod in the same order with the same parameters"
 
+release=7.3.0-test
+new_root insmod
+trace /usr/lib/gluur/kmod start > "$work/a"
+release=5.10.0-test
+# The order is that of the kernel's own list.
+for m in soph_sys soph_base soph_mipi_rx soph_vi soph_vpss soph_vcodec soph_jpeg soph_vc_driver nk_srtp; do
+	more=
+	[ $m != soph_vc_driver ] || more=', "MaxVencChnNum=9", "MaxVdecChnNum=9"'
+	echo "run \"insmod\", \"/mnt/system/ko/$m.ko\"$more"
+done > "$work/b"
+same "kernel modules of Linux 7"
+new_root
+! in_root /usr/lib/gluur/kmod start > "$work/log" 2>&1 || fail "missing modules are no failure"
+[ "$(grep -c '^cannot load ' "$work/log")" = 22 ] || fail "not each missing module is named: $(cat "$work/log")"
+echo "ok: kmod loads the nine modules that the server needs with Linux 7, and says which one is missing"
+
 # Files with only the text that a module has about itself.
 fake_module() { # file, parameter
 	mkdir -p "${1%/*}"
 	printf 'license=GPL\0parm=%s:some text\0parmtype=%s:int\0' "$2" "$2" > "$1"
 }
-release=$(uname -r)
 for case in "ko|mclk0|" "ko|lt_int|, \"lt_int=1\"" "tree|mclk0|" "tree|lt_int|, \"lt_int=1\""; do
 	IFS='|' read -r place parameter want <<-EOF
 		$case
@@ -160,6 +177,28 @@ for chip in yes no; do
 	yes) [ "$loads" -gt 0 ] && [ $status != 3 ] || fail "a Wi-Fi chip, but no driver" ;;
 	no) [ "$loads" = 0 ] && [ $status = 3 ] || fail "Wi-Fi drivers without a chip: $status $(cat "$work/b")" ;;
 	esac
+done
+# In Linux 7 the driver of the slot starts again. The slot of the SD card has no "no-sd".
+for chip in yes no; do
+	new_root insmod sleep
+	mkdir -p "$r/sys/bus/sdio/devices" "$r/sys/module" "$r/sys/class/mmc_host" "$r/sys/drivers/sdhci"
+	for n in 0 1; do
+		mkdir -p "$r/sys/slot$n.mmc/of_node" "$r/sys/slot$n.mmc/host/mmc$n"
+		ln -s ../../slot$n.mmc/host/mmc$n "$r/sys/class/mmc_host/mmc$n"
+		ln -s ../../../slot$n.mmc "$r/sys/slot$n.mmc/host/mmc$n/device"
+		ln -s ../drivers/sdhci "$r/sys/slot$n.mmc/driver"
+	done
+	: > "$r/sys/slot1.mmc/of_node/no-sd"
+	: > "$r/sys/drivers/sdhci/unbind"
+	: > "$r/sys/drivers/sdhci/bind"
+	[ $chip = no ] || mkdir "$r/sys/bus/sdio/devices/mmc1:0001:1"
+	tracer=in_root_proc
+	trace /usr/lib/gluur/kmod wifi > "$work/b"
+	tracer=
+	grep '^/sys/' "$work/b" > "$work/log" || :
+	printf '/sys/drivers/sdhci/%s "slot1.mmc\\n"\n' unbind bind | diff - "$work/log" || fail "the slot for Wi-Fi: $(cat "$work/b")"
+	loads=$(grep -c '"insmod"' "$work/b" || :)
+	case "$chip $loads" in "yes 0" | "no "[1-9]*) fail "Wi-Fi in Linux 7, chip $chip: $loads drivers" ;; esac
 done
 echo "ok: without a Wi-Fi chip no Wi-Fi driver is loaded"
 echo "ok: aic8800_bsp gets the folder with the firmware of the AIC8800DC and AIC8800D80X2, if it has the parameter"
@@ -877,6 +916,12 @@ cat > "$r/ssh.sh" <<-EOF
 	/usr/lib/gluur/ssh stop; n stop
 	echo on > \$S; /usr/lib/gluur/ssh start; n on
 	/usr/lib/gluur/ssh restart; n restart
+	D=/var/lib/gluur/ssh; E=\$D/ssh_host_ecdsa_key
+	keys() { ssh-keygen -l -f \$E | cut -d ' ' -f 1; ssh-keygen -y -f \$E | cut -d ' ' -f 1-2 > /pub; cut -d ' ' -f 1-2 \$E.pub | cmp - /pub; stat -c %a \$E; cksum < \$D/ssh_host_ed25519_key.pub | cmp - /ed; ls \$D | wc -l; }
+	cksum < \$D/ssh_host_ed25519_key.pub > /ed; keys
+	rm \$E \$E.pub; ssh-keygen -q -t ecdsa -b 256 -N '' -C '' -f \$E
+	/usr/lib/gluur/ssh restart; keys; cksum < \$E > /ec
+	/usr/lib/gluur/ssh restart; keys; cksum < \$E | cmp - /ec
 	/usr/lib/gluur/ssh stop
 EOF
 in_machine sh /ssh.sh > "$work/b" 2>&1 || :
@@ -909,6 +954,16 @@ cat > "$work/a" <<-'EOF'
 	stop 0
 	on 1
 	restart 1
+	384
+	600
+	5
+	The ECDSA host key is a new one, with P-384
+	384
+	600
+	5
+	384
+	600
+	5
 EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
