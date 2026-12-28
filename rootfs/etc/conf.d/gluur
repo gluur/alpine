@@ -34,6 +34,10 @@ gluur_system_keys=/boot/authorized_keys
 gluur_program=/usr/bin/gluur
 gluur_state=/var/lib/gluur/state
 
+# Options for BusyBox's ntpd, such as "-p 192.168.1.1", instead of the time servers
+# in the page. "Off" in the page still counts. Empty: the page decides.
+NTPD_OPTS=
+
 # shellcheck disable=SC1091
 [ ! -f /var/lib/gluur/gluur.conf ] || . /var/lib/gluur/gluur.conf
 

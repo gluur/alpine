@@ -8,6 +8,8 @@
 # Sets root's password and SSH when the server asks for it. The service gluur-ssh
 # starts it earlier; this one waits until that should end.
 ::respawn:/usr/lib/gluur/system-apply serve
+# Reads what ntpd says. The service gluur-time starts one earlier.
+::respawn:/usr/lib/gluur/time watch
 
 ::ctrlaltdel:/sbin/reboot
 # If a service hangs, the device restarts all the same.

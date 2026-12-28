@@ -29,7 +29,7 @@
 #define SECTOR 512
 static const uint32_t PLACES[2] = {0x18000, 0x18400};
 #define LAST 0xffff0000u // far below the largest number, so that the boot loader always finds a next one
-#define STAYS "/run/gluur-system-stays" // the server makes it when somebody used a system on trial
+#define STAYS "/run/gluur-system-stays" // the server makes it when it has started in a system on trial
 #define EXTENDED 0x98800u // 305 MiB; the tables of partitions 5, 6, ... follow each other, 8 sectors apart
 #define TABLE(number) (EXTENDED + ((number) - 5) * 8)
 
@@ -264,7 +264,7 @@ static void guard(void)
 				asked = uptime();
 				if (fork() == 0) {
 					signal(SIGTERM, SIG_DFL);
-					execl("/bin/busybox", "logger", "-p", "daemon.crit", "gluur: nobody confirmed this system, back to the one before", (char *)NULL);
+					execl("/bin/busybox", "logger", "-p", "daemon.crit", "gluur: the server of this system did not say that it runs, back to the one before", (char *)NULL);
 					_exit(1);
 				}
 				kill(1, SIGTERM); // init: restart in order

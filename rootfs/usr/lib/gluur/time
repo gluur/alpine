@@ -1,0 +1,226 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The clock: ntpd as the file "time" in the state folder says, which the server
+# writes. "ntp on" or "ntp off", then up to four lines "server NAME".
+#
+#   time start   ntpd as it should be. If nothing changed, it goes on
+#   time stop
+#   time watch   reads what ntpd says, and writes /run/gluur-time for the page
+#
+# ntpd runs as the user ntp and may only set the clock. It writes into a pipe, and
+# "watch" is the one that writes the file for the page. Only "start" does that too, once.
+. /usr/lib/gluur/common.sh
+umask 022
+LC_ALL=C # so that lengths are in bytes
+export LC_ALL
+gluur_state=/var/lib/gluur/state
+NTPD_OPTS=
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+FILE=$gluur_state/system/time
+DEFAULT=pool.ntp.org
+DIR=/run/gluur-ntp
+SAYS=$DIR/says # the pipe
+NTPD_PID=$DIR/pid
+USED=$DIR/used # how ntpd was started
+PAGE=/run/gluur-time
+
+say() {
+	echo "time: $*"
+	logger -t gluur "time: $*" 2> /dev/null || :
+}
+
+# A name, an IPv4 address, both also with a port, or an IPv6 address
+is_server() {
+	[ ${#1} -le 253 ] || return 1
+	case "$1" in
+	'' | -* | *[!A-Za-z0-9.:-]*) return 1 ;;
+	*:*:*) case "$1" in *[!0-9A-Fa-f:.]*) return 1 ;; esac ;;
+	*:*)
+		port=${1#*:}
+		case "$port" in '' | *[!0-9]* | ??????*) return 1 ;; esac
+		[ "${1%:*}" != '' ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+		;;
+	esac
+}
+
+# Reads the file into $wanted and $servers. Fails if it is not as the server writes it.
+read_file() {
+	wanted='' servers='' bytes=0 count=0
+	[ -f "$FILE" ] && [ ! -L "$FILE" ] && [ "$(stat -c '%u %a' "$FILE")" = "0 600" ] || return 1
+	size=$(stat -c %s "$FILE")
+	[ "$size" -le 1100 ] || return 1
+	while IFS= read -r line; do
+		bytes=$((bytes + ${#line} + 1))
+		case "$wanted $line" in
+		' ntp on' | ' ntp off') wanted=${line#ntp } ;;
+		on\ server\ * | off\ server\ *)
+			count=$((count + 1))
+			[ $count -le 4 ] && is_server "${line#server }" || return 1
+			servers="$servers ${line#server }"
+			;;
+		*) return 1 ;;
+		esac
+	done < "$FILE"
+	# Not the same: a byte that "read" leaves out, or no end of the last line
+	[ -n "$wanted" ] && [ "$bytes" = "$size" ]
+}
+
+# Sets $options for ntpd, or leaves them empty for "off".
+choose() {
+	if [ ! -e "$FILE" ] && [ ! -L "$FILE" ]; then
+		wanted=on servers=
+	elif ! read_file; then
+		say "the file with the time servers is not valid, so $DEFAULT is used"
+		wanted=on servers=
+	fi
+	options=
+	[ "$wanted" = on ] || return 0
+	if [ -n "$NTPD_OPTS" ]; then
+		options=$NTPD_OPTS
+		return
+	fi
+	options=-N
+	for name in ${servers:-$DEFAULT}; do options="$options -p $name"; done
+}
+
+runs() {
+	read -r pid 2> /dev/null < $NTPD_PID && [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2> /dev/null)" = ntpd ]
+}
+
+stop() {
+	tries=0
+	while runs; do
+		if [ $tries -lt 30 ]; then kill "$pid" 2> /dev/null; else kill -9 "$pid" 2> /dev/null; fi
+		tries=$((tries + 1))
+		[ $tries -le 50 ] || return 1
+		sleep 0.1
+	done
+	rm -f $NTPD_PID
+}
+
+pipe() {
+	[ -d $DIR ] || mkdir $DIR || return 1
+	[ -p $SAYS ] || { rm -f $SAYS && mkfifo -m 660 $SAYS && chgrp ntp $SAYS; }
+}
+
+start() {
+	pipe || return 1
+	exec 6> $DIR/lock
+	flock 6
+	set -f # names only
+	choose
+	if [ -n "$options" ]; then new="on $options"; else new=off; fi
+	if [ "$new" = "$(cat $USED 2> /dev/null)" ] && { [ "$new" = off ] || runs; }; then
+		return 0
+	fi
+	stop || { say "ntpd does not end"; return 1; }
+	echo "$new" > $USED
+	[ "$new" = off ] && state=off || state=waiting
+	# Here too, because "watch" may not run yet. If it does, it hears about it.
+	echo "state $state" > $PAGE.start && mv $PAGE.start $PAGE
+	exec 8<> $SAYS # for both, so that this does not wait for "watch"
+	echo "gluur: $state" >&8
+	if [ "$new" = off ]; then
+		say "the clock is not set over the network"
+		return 0
+	fi
+	# It opens the pipe for both too: with no reader, its next word would end it.
+	# "-d": it says each answer. It runs echo with one word when the state changes.
+	# shellcheck disable=SC2016,SC2086 # for the other shell; several options
+	start-stop-daemon --start --quiet --background --make-pidfile --pidfile $NTPD_PID --user ntp \
+		--capabilities "^cap_sys_time,^cap_net_bind_service" \
+		--exec /bin/sh -- -c 'exec /usr/sbin/ntpd "$@" 1<> "$0" 2>&1' $SAYS -n -d -S /bin/echo $options 6>&- 8>&-
+	tries=0
+	until runs || [ $tries -ge 50 ]; do
+		tries=$((tries + 1))
+		sleep 0.1
+	done
+	if runs; then
+		say "ntpd runs with $options"
+	else
+		rm -f $USED
+		say "ntpd does not start"
+		return 1
+	fi
+}
+
+page() {
+	{
+		echo "state $state"
+		[ -z "$checked" ] || echo "checked $checked"
+		[ -z "$offset" ] || echo "offset $offset"
+		[ -z "$server" ] || echo "server $server"
+	} > $PAGE.new && mv $PAGE.new $PAGE
+}
+
+is_number() { case "$1" in '' | *[!0-9.]* | *.*.* | ?????????????????????*) return 1 ;; esac; }
+
+watch() {
+	exec > /dev/null 2>&1 # the log is enough, and init would show it on the serial line
+	pipe || { sleep 5; exit 1; }
+	exec 7> $DIR/watch-lock
+	flock 7
+	exec 8<> $SAYS
+	state=waiting checked='' offset='' server=''
+	# The one before ended.
+	while read -r word value; do
+		case "$word" in
+		state) state=$value ;;
+		checked) checked=$value ;;
+		offset) offset=$value ;;
+		server) server=$value ;;
+		esac
+	done 2> /dev/null < $PAGE
+	[ -e $PAGE ] || page
+	# shellcheck disable=SC3045 # BusyBox has it; a line without end would fill the memory
+	while IFS= read -r -n 400 line <&8; do
+		before=$state
+		case "$line" in
+		"gluur: off" | "gluur: waiting")
+			state=${line#gluur: } before='' checked='' offset='' server=''
+			page
+			;;
+		"ntpd: reply from "*": offset:"*)
+			[ "$state" != off ] || continue
+			line=${line#ntpd: reply from }
+			who=${line%%: offset:*}
+			by=${line#*: offset:}
+			by=${by%% *}
+			sign=${by%%[!-]*}
+			if ! is_number "${by#[+-]}" || ! is_server "$who"; then continue; fi
+			by=${by#[+-]}
+			# With a second or more it sets the clock first, if other servers agree.
+			[ "${by%%.*}" = 0 ] || continue
+			state=synced checked=$(date +%s) offset=$sign$by server=$who
+			page
+			;;
+		"ntpd: setting time to "*)
+			[ "$state" != off ] || continue
+			state=synced checked=$(date +%s) offset=''
+			page
+			say "${line#ntpd: }"
+			;;
+		unsync)
+			[ "$state" = synced ] || continue
+			state=waiting
+			page
+			say "no time server answers"
+			;;
+		esac
+		[ "$state" != synced ] || [ "$before" = synced ] || say "the clock is right, as $server says"
+	done
+}
+
+case "${1:-}" in
+start) start ;;
+stop)
+	stop
+	rm -f $USED
+	;;
+watch) watch ;;
+*)
+	echo "usage: $0 start|stop|watch" >&2
+	exit 2
+	;;
+esac

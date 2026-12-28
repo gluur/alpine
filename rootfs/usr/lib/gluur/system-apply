@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
-# Root's password and SSH, as the files "root-password" and "ssh" in the state
-# folder say. The server writes them, or the import from the configuration
-# partition. They are checked here again.
+# Root's password, SSH and the clock, as the files "root-password", "ssh" and
+# "time" in the state folder say. The server writes them, or the import from the
+# configuration partition. They are checked here again.
 #
-# system-apply start   at the start of the system
+# system-apply start   at the start of the system, without the clock: see gluur-time
 # system-apply now     after a change
 # system-apply serve   waits for "system-changed" and then does "now". What the
 #                      server starts becomes a child of the server, and sshd must not be one.
@@ -141,6 +141,9 @@ now)
 	set_password || status=1
 	set_ssh 9>&- || status=1
 	[ $ended = no ] || end_sessions
+	# This says in the log what is wrong. It must not cost root its password, and
+	# that is what the server does after an error.
+	/usr/lib/gluur/time start 9>&- || :
 	exit $status
 	;;
 serve)

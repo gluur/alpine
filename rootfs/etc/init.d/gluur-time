@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
+description="The clock from the network, if it is switched on"
+
+depend() {
+	need gluur-fs
+	after gluur-eth gluur-ssh gluur
+	provide ntp-client
+}
+
+start() {
+	ebegin "Setting the clock from the network"
+	/usr/lib/gluur/time start
+	eend $?
+	# As in gluur-ssh: init starts its own one later, and that waits until this one ends.
+	! flock -n /run/gluur-ntp/watch-lock true ||
+		setsid /usr/lib/gluur/time watch < /dev/null > /dev/null 2>&1 &
+	return 0
+}
+
+stop() {
+	ebegin "Stopping ntpd"
+	/usr/lib/gluur/time stop
+	eend $?
+}

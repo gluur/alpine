@@ -1,2 +1,0 @@
-# SPDX-License-Identifier: BSD-3-Clause
-NTPD_OPTS="-N -p pool.ntp.org"

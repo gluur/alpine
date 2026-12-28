@@ -67,7 +67,7 @@ the configuration partition write them:
 Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
-`/usr/lib/gluur/system-changed` applies both files and returns 0 if that worked.
+`/usr/lib/gluur/system-changed` applies these files and `time`, see "Clock", and returns 0 if that worked.
 The server runs it after a change, and once when it starts. It hands the work to
 `system-apply serve`, which `gluur-ssh` and init start, because programs that the
 server starts become children of the server, and `sshd` must outlive it.
@@ -95,6 +95,40 @@ it may be missing. The server gets it with `--system-keys`, so that the page say
 whether SSH is on while nobody has chosen. It is left out if one of the two is
 empty. A server that does not know an option needs an empty setting.
 
+## Clock
+
+The boards have no clock with a battery. `swclock` begins with the time of the last
+shutdown, and BusyBox's `ntpd` sets the right one, however far away it is.
+
+The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and runs
+`system-changed`:
+
+    ntp on
+    server time.example.org
+    server 192.168.1.1:123
+
+- The first line is `ntp on` or `ntp off`. Up to four lines `server NAME` can follow:
+  a name, an IPv4 or an IPv6 address. A name and an IPv4 address can have a port.
+- Without the file, or without a `server` line, it is `pool.ntp.org`. The same goes for a
+  file that is not exactly like this, and then the log says so.
+- `ntpd` starts again only if something changed.
+- `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.168.1.1"`, goes
+  before the servers in the file. `ntp off` goes before both.
+
+`/run/gluur-time` says how it is, for the page. Every user can read it, and it is always
+replaced as a whole:
+
+| Line | |
+|---|---|
+| `state` | `synced`: a server agrees with the clock to a second. `waiting`: no such answer yet, or no server answers any more. `off` |
+| `checked` | when the last such answer came, in seconds since 1970 |
+| `offset` | the difference at that time, in seconds |
+| `server` | the address that answered |
+
+Lines are left out when there is nothing to say. `ntpd` runs as the user `ntp`, which may
+only set the clock. An `ntpd` that does not start is in the log, but `system-changed` does
+not fail: after an error the server would take root's password away.
+
 ## Services
 
 | Runlevel | Service | Script | Replaces |
@@ -115,7 +149,8 @@ empty. A server that does not know an option needs an empty setting.
 | default | `gluur-wifi` | `kmod wifi` | S25wifimod |
 | default | `gluur-mdns` | `mdns` | S50avahi-daemon |
 | default | `gluur-bootlog` | `bootlog late` | |
-| default | `ntpd`, with `swclock` in boot | Alpine's | S49ntp |
+| default | `gluur-time` | `time` | S49ntp |
+| boot | `swclock` | Alpine's | |
 
 The scripts are in `/usr/lib/gluur`. The server's settings are in
 `/etc/conf.d/gluur`; its log is in RAM, read it with `logread`.
@@ -137,6 +172,7 @@ its place.
 | installed servers | `/var/lib/gluur/versions` |
 | SSH host keys, `authorized_keys` | `/var/lib/gluur/ssh` |
 | SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
+| time servers | `/var/lib/gluur/state/system/time` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
 | name in the network | `/var/lib/gluur/mdns-name` |
 | type of the board, version of the HDMI chip | `/var/lib/gluur/board`, with the link `/etc/kvm` |
@@ -164,8 +200,11 @@ The boot loader says in `/proc/cmdline` which system runs (`gluur.system=a` or
 `gluur-card guard` runs from the first moment, started by init and not as a
 service:
 
-- On a trial it waits 15 minutes for `/run/gluur-system-stays`, which the server
-  makes, or for the mark that keeps this system. Without them it restarts the
+- A system on trial stays as soon as its server has started without a fault; nobody has to
+  log in. The server then writes the mark that keeps this system, or makes
+  `/run/gluur-system-stays` if it cannot store that. It gives up earlier than the guard.
+- The guard is there for a server that does not run or hangs. On a trial it waits 15 minutes
+  for one of the two. Without them it restarts the
   device, in order, and by force after two more minutes. The boot loader then starts the
   system before. When the start is no trial, it does nothing of this.
 - It feeds the hardware watchdog as soon as `soph_wdt` is loaded. If the kernel
@@ -257,7 +296,7 @@ start, before network, SSH and server:
    with or without the partition, so it does not matter where a power cut comes:
    `authorized_keys` becomes root's list, together with the keys in
    `/boot/authorized_keys`; **keys that were added by hand are lost.** `hostname`
-   goes before `/boot/hostname`. `gluur-ssh` reads `ssh` and `root-password`, see "Login".
+   goes before `/boot/hostname`. `gluur-ssh` reads `ssh` and `root-password`, see "Login", and `gluur-time` reads `time`.
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.
@@ -366,9 +405,10 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Tests
 
     tests/lint.sh                       # shellcheck
-    tests/make-root.sh DIR              # x86-64 root for the next four
+    tests/make-root.sh DIR              # x86-64 root for the next five
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/login/run.sh         # root's password and SSH, with the real sshd and ssh
+    ROOT=DIR tests/time/run.sh          # the clock, with the real ntpd and small time servers
     ROOT=DIR tests/boot/run.sh          # OpenRC: start, restart, stop
     ROOT=DIR tests/server/run.sh        # starting the server again, and who has the network
     tests/udhcpc/run.sh                 # what udhcpc's answers do to address, routes and names

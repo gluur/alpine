@@ -1,0 +1,209 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The clock: the real ntpd of the root file system with small time servers, in a
+# network of their own. ROOT and CC as for tests/login/run.sh. Needs python3.
+# shellcheck disable=SC2015 # "a && b || fail": fail does not return
+# shellcheck disable=SC2016,SC2059 # the texts are formats for printf, and $(...) in them must stay as it is
+set -eu
+PATH=$PATH:/usr/sbin:/sbin
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+if [ "${1:-}" != inside ]; then
+	here=$(cd "$(dirname "$0")" && pwd)
+	: "${ROOT:?}"
+	work=$(mktemp -d "${TMPDIR:-/tmp}/time-test.XXXXXX")
+	trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+	cp -a "$ROOT" "$work/root"
+	cp "$here/server.py" "$work/"
+	${CC:-cc} -shared -fPIC -o "$work/root/clock.so" "$here/clock.c"
+	unshare -Urnmpf --kill-child "$here/run.sh" inside "$work" < /dev/null
+	exit
+fi
+
+work=$2
+r=$work/root
+S=$r/var/lib/gluur/state/system
+PAGE=$r/run/gluur-time
+in_root() { chroot "$r" /usr/bin/env -i LD_PRELOAD=/clock.so PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"; }
+apply() { in_root /usr/lib/gluur/time start >> "$work/said" 2>&1; }
+page() { sed -n "s/^$1 //p" "$PAGE" 2> /dev/null; }
+args() { tr '\0' ' ' < "/proc/$(cat "$r/run/gluur-ntp/pid")/cmdline"; }
+until_page() { # field, value
+	for _ in $(seq 150); do
+		[ "$(page "$1")" != "$2" ] || return 0
+		sleep 0.1
+	done
+	fail "$step: not $1 $2: $(cat "$PAGE" "$work/said" "$r/log" | tail -n 20)"
+}
+write() { (umask 077 && printf "$@" > "$S/new") && mv -T "$S/new" "$S/time"; }
+
+mkdir -p "$r/stubs" "$r/dev" "$r/run" "$S"
+for d in null zero random urandom; do : > "$r/dev/$d"; mount --bind "/dev/$d" "$r/dev/$d"; done
+mount -t proc proc /proc
+mount -t proc proc "$r/proc"
+ip link set lo up
+sed -i 's/^ntp:x:[0-9]*:[0-9]*:/ntp:x:0:0:/' "$r/etc/passwd"
+sed -i 's/^ntp:x:[0-9]*:/ntp:x:0:/' "$r/etc/group"
+sed -i "s/chown 0:42/chown 0:0/" "$r/usr/lib/gluur/system-apply" # there is only one group
+echo "127.0.0.1 localhost pool.ntp.org" > "$r/run/gluur-hosts"
+in_root syslogd -n -O /log -S -s 0 &
+for server in "127.0.0.1 0.2" "127.0.0.5 -0.3" "127.0.0.6 5000000"; do
+	# shellcheck disable=SC2086 # two words
+	"$work/server.py" $server &
+done
+sleep 0.5
+
+step="without a file"
+apply || fail "$step: $(cat "$work/said")"
+sleep 3 # it has said something, and nobody reads that yet
+kill -0 "$(cat "$r/run/gluur-ntp/pid")" || fail "$step: ntpd ends if nobody reads what it says"
+in_root /usr/lib/gluur/time watch &
+watch=$!
+case "$(args)" in *" -N -p pool.ntp.org ") ;; *) fail "$step: $(args)" ;; esac
+until_page state synced
+[ "$(page server)" = 127.0.0.1 ] || fail "$step: $(cat "$PAGE")"
+case "$(page offset)" in 0.[12]*) ;; *) fail "$step: $(cat "$PAGE")" ;; esac
+[ $(($(date +%s) - $(page checked))) -le 3 ] || fail "$step: $(cat "$PAGE")"
+[ "$(stat -c %a "$PAGE")" = 644 ] || fail "$step: mode"
+[ ! -e "$r/set" ] || fail "$step: a small difference sets the clock"
+echo "ok: without a file: pool.ntp.org, and the page gets state, time of the answer, difference and address"
+
+step="nothing changed"
+pid=$(cat "$r/run/gluur-ntp/pid")
+write 'ntp on\n'
+apply
+apply
+[ "$(cat "$r/run/gluur-ntp/pid")" = "$pid" ] && kill -0 "$pid" && [ "$(page state)" = synced ] || fail "$step: ntpd was started again"
+
+step="own server"
+write 'ntp on\nserver 127.0.0.5\n'
+begin=$(date +%s)
+apply
+until_page server 127.0.0.5
+[ $(($(date +%s) - begin)) -le 5 ] || fail "$step: slow"
+! kill -0 "$pid" 2> /dev/null || fail "$step: the old one runs"
+case "$(page offset)" in -0.[23]*) ;; *) fail "$step: $(cat "$PAGE")" ;; esac
+write 'ntp on\nserver nowhere.invalid\nserver 127.0.0.9:12345\nserver 2001:db8::1\nserver 127.0.0.1:123\n'
+apply
+case "$(args)" in *" -N -p nowhere.invalid -p 127.0.0.9:12345 -p 2001:db8::1 -p 127.0.0.1:123 ") ;; *) fail "$step: $(args)" ;; esac
+until_page server 127.0.0.1
+echo "ok: if nothing changed, ntpd goes on; own servers, one of four answers"
+
+step="no answer"
+write 'ntp on\nserver 127.0.0.9\n'
+apply
+until_page state waiting
+sleep 5
+[ "$(cat "$PAGE")" = "state waiting" ] || fail "$step: $(cat "$PAGE")"
+
+step="far away"
+write 'ntp on\nserver 127.0.0.6\n'
+apply
+until_page state synced
+[ $(($(tail -n 1 "$r/set") - $(date +%s) - 5000000)) -ge -5 ] && [ -n "$(page checked)" ] || fail "$step: $(cat "$r/set" "$PAGE")"
+sleep 1
+grep -q "setting time to .*offset +5000000" "$r/log" || fail "$step: not in the log"
+echo "ok: no server answers: waiting; a clock that is far away is set at once"
+
+step="off"
+write 'ntp off\nserver 127.0.0.1\n'
+apply
+until_page state off
+[ "$(cat "$PAGE")" = "state off" ] && ! pgrep -x ntpd > /dev/null || fail "$step: $(cat "$PAGE")"
+apply
+echo "ok: off: no ntpd"
+
+step="bad files"
+bad() {
+	: > "$r/log"
+	write 'ntp off\n'
+	apply
+	"$@"
+	: > "$work/said"
+	apply || fail "$step: $*"
+	case "$(args)" in *" -N -p pool.ntp.org ") ;; *) fail "$step: $*: $(args)" ;; esac
+	grep -q "time: the file with the time servers is not valid" "$r/log" || fail "$step: $*: not in the log"
+}
+long=$(printf 'a%.0s' $(seq 254))
+for text in '' '\n' 'ntp on' 'ntp maybe\n' 'ntp on \n' 'ntp on\r\n' 'server a\nntp on\n' 'ntp on\nntp off\n' 'ntp off\nserver -x\n' 'ntp on\nserver\n' \
+	'ntp on\nserver \n' 'ntp on\nserver a b\n' 'ntp on\nserver a;reboot\n' 'ntp on\nserver $(reboot)\n' 'ntp on\nserver *\n' 'ntp on\nserver ../a\n' \
+	'ntp on\nserver keyno:1:a\n' 'ntp on\nserver a:b\n' 'ntp on\nserver a:0\n' 'ntp on\nserver a:65536\n' 'ntp on\nserver :1\n' \
+	'ntp on\nserver a\nserver b\nserver c\nserver d\nserver e\n' "ntp on\nserver $long\n" 'ntp on\nserver a' 'ntp on\nserver a\000b\n' 'ntp off\n\n' \
+	'ntp on\nserver \303\251.example\n'; do
+	bad write "$text"
+done
+mode() { write 'ntp on\nserver 127.0.0.5\n' && chmod 644 "$S/time"; }
+link() { mv "$S/time" "$S/elsewhere" && ln -s elsewhere "$S/time"; }
+folder() { rm -f "$S/time" && mkdir "$S/time"; }
+bad mode
+bad link
+rm "$S/time"
+bad folder
+rmdir "$S/time"
+echo "ok: a file that is wrong, damaged, a link or readable by others means the default, and the log says so"
+
+step="gluur.conf"
+echo 'NTPD_OPTS="-p 127.0.0.5"' > "$r/var/lib/gluur/gluur.conf"
+write 'ntp on\nserver 127.0.0.1\n'
+apply
+case "$(args)" in *" -S /bin/echo -p 127.0.0.5 ") ;; *) fail "$step: $(args)" ;; esac
+until_page server 127.0.0.5
+write 'ntp off\n'
+apply
+until_page state off
+rm "$r/var/lib/gluur/gluur.conf"
+echo "ok: NTPD_OPTS in gluur.conf goes before the servers of the page, and off before both"
+
+step="the pipe"
+write 'ntp on\nserver 127.0.0.1\n'
+apply
+until_page state synced
+kill "$(cat "$r/run/gluur-ntp/pid")"
+before=$(cat "$PAGE")
+tell() { printf "$@" > "$r/run/gluur-ntp/says"; }
+tell 'ntpd: reply from $(reboot): offset:+0.1 x\nntpd: reply from 1.2.3.4: offset:+0.1;x y\nntpd: reply from 1.2.3.4: offset:nan x\nreply\n\n'
+tell 'ntpd: reply from 1.2.3.4: offset:-7.5 x\n'
+tell '%s\n' "$(head -c 20000 /dev/zero | tr '\0' x)"
+sleep 1
+[ "$(cat "$PAGE")" = "$before" ] || fail "$step: $(cat "$PAGE")"
+# The next one goes on with what the page has.
+kill $watch
+pkill -f "time watch" || :
+in_root /usr/lib/gluur/time watch &
+sleep 0.5
+tell 'unsync\n'
+until_page state waiting
+[ "$(page checked)" = "$(echo "$before" | sed -n 's/^checked //p')" ] || fail "$step: the time of the last answer is gone"
+grep -q "time: no time server answers" "$r/log" || fail "$step: not in the log"
+apply # it had ended
+until_page state synced
+echo "ok: nothing wrong gets from ntpd to the page; without answers: waiting, with the time of the last one"
+
+step="off before watch runs"
+pkill -f "time watch"
+write 'ntp off\n'
+apply
+[ "$(cat "$PAGE")" = "state off" ] || fail "$step: $(cat "$PAGE")"
+in_root /usr/lib/gluur/time watch &
+sleep 1
+[ "$(cat "$PAGE")" = "state off" ] || fail "$step: later: $(cat "$PAGE")"
+
+step="system-changed"
+in_root /usr/lib/gluur/system-apply serve &
+write 'ntp on\nserver 127.0.0.5\n'
+begin=$(date +%s)
+in_root /usr/lib/gluur/system-changed || fail "$step: $(tail -n 20 "$r/log")"
+[ $(($(date +%s) - begin)) -le 5 ] || fail "$step: slow"
+until_page server 127.0.0.5
+[ "$(awk '/^PPid/ {print $2}' "/proc/$(cat "$r/run/gluur-ntp/pid")/status")" = 1 ] || fail "$step: ntpd is a child"
+printf '#!/bin/sh\nexit 1\n' > "$r/stubs/start-stop-daemon"
+chmod 755 "$r/stubs/start-stop-daemon"
+write 'ntp on\nserver 127.0.0.1\n'
+in_root /usr/lib/gluur/system-changed || fail "$step: an ntpd that does not start is an error for root's password"
+grep -q "time: ntpd does not start" "$r/log" || fail "$step: not in the log"
+rm "$r/stubs/start-stop-daemon"
+in_root /usr/lib/gluur/system-changed
+until_page server 127.0.0.1
+in_root /usr/lib/gluur/time stop
+! pgrep -x ntpd > /dev/null || fail "$step: stop"
+echo "ok: system-changed applies it in time; if ntpd does not start, the log says so, and the next change tries again"

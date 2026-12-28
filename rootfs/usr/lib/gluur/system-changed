@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
-# The server runs this after a change of "ssh" or "root-password" in
+# The server runs this after a change of "ssh", "root-password" or "time" in
 # /var/lib/gluur/state/system. It ends within 30 seconds, with 0 if what the
 # files say is in force now. "system-apply serve" does the work.
 . /usr/lib/gluur/common.sh
