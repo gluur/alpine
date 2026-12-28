@@ -66,7 +66,7 @@ the configuration partition write them:
 Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
-`/usr/lib/gluur/system-changed` applies these files and `time`, see "Clock", and returns 0 if that worked.
+`/usr/lib/gluur/system-changed` applies these files, `authorized_keys` and `time`, see "Clock", and returns 0 if that worked.
 The server runs it after a change, and once when it starts. It hands the work to
 `system-apply serve`, which `gluur-ssh` and init start, because programs that the
 server starts become children of the server, and `sshd` must outlive it.
@@ -76,7 +76,15 @@ server starts become children of the server, and `sshd` must outlive it.
   `/usr/share/gluur/shadow`, in which all accounts are locked. If that fails, no
   password works and the start goes on.
 - When the password changes or goes, and when SSH is switched off, open SSH
-  sessions end. A new key does not end them.
+  sessions end, and also when a key is removed. A new key does not end them.
+- `system-apply` makes the list of keys that `sshd` reads, in
+  `/run/gluur-system/authorized_keys`, at each start and after each change: the
+  keys of the page, `/var/lib/gluur/state/system/authorized_keys`, and those in
+  `/boot/authorized_keys`. The one of the page must belong to root with mode 0600
+  and have no options before a key. If a line in one of the two files is wrong,
+  none of its keys works. So a key that somebody adds in any other place does not
+  work. After a change of `/boot/authorized_keys` by hand, run
+  `/usr/lib/gluur/system-changed`.
 - `sshd` allows 3 tries for each connection, 5 connections without a login
   before it starts to refuse some, and 10 at most. An address with wrong
   passwords has to wait, longer each time. The rules are in
@@ -172,7 +180,8 @@ its place.
 |---|---|
 | settings, users, certificate, own network | `/var/lib/gluur/state`, from the server |
 | installed servers | `/var/lib/gluur/versions` |
-| SSH host keys, `authorized_keys` | `/var/lib/gluur/ssh` |
+| SSH host keys | `/var/lib/gluur/ssh` |
+| keys for SSH, from the page | `/var/lib/gluur/state/system/authorized_keys`; `sshd` reads the list in `/run/gluur-system` |
 | SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
 | time servers | `/var/lib/gluur/state/system/time` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
@@ -321,9 +330,8 @@ start, before network, SSH and server:
    nothing can show it to the host.
 4. It checks and applies what is in `STATE/system`. This happens at every start,
    with or without the partition, so it does not matter where a power cut comes:
-   `authorized_keys` becomes root's list, together with the keys in
-   `/boot/authorized_keys`; **keys that were added by hand are lost.** `hostname`
-   goes before `/boot/hostname`. `gluur-ssh` reads `ssh` and `root-password`, see "Login", and `gluur-time` reads `time`.
+   `hostname` goes before `/boot/hostname`. `gluur-ssh` reads `ssh`,
+   `authorized_keys` and `root-password`, see "Login", and `gluur-time` reads `time`.
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.

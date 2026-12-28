@@ -143,16 +143,6 @@ given() { [ -e "$OUT/$1" ] || [ -L "$OUT/$1" ]; }
 # A plain file of a sensible size.
 sound() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 65536 ]; }
 
-apply_keys() {
-	keys=/var/lib/gluur/ssh/authorized_keys
-	sound "$OUT/authorized_keys" && count_keys "$OUT/authorized_keys" > /dev/null || return 1
-	# Keys in the image stay valid, see "ssh". awk: a last line without its end.
-	set -- "$OUT/authorized_keys"
-	[ ! -s /boot/authorized_keys ] || set -- "$@" /boot/authorized_keys
-	awk '{ sub(/\r$/, "") } !had[$0]++' "$@" > "$keys.tmp" || return 1
-	if cmp -s "$keys.tmp" "$keys"; then rm "$keys.tmp"; else sync && mv "$keys.tmp" "$keys" && sync; fi
-}
-
 # For "identity", which sets it.
 apply_hostname() {
 	sound "$OUT/hostname" || return 1
@@ -175,7 +165,6 @@ start)
 	fi
 	look
 	status=$?
-	! given authorized_keys || apply_keys || say "NOT applied: authorized_keys"
 	! given hostname || apply_hostname || say "NOT applied: hostname"
 	exit $status
 	;;

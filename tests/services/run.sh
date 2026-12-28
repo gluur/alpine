@@ -718,9 +718,10 @@ runs() {
 no_next() { ! grep -q '^Open https' "$r/card/result.txt" || fail "config: $1: result.txt says that the page can be used: $(cat "$r/card/result.txt")"; }
 res() { grep -qF "$1" "$r/card/result.txt" || fail "config: result.txt should say: $1: $(cat "$r/card/result.txt" "$work/log")"; }
 named() { [ "$(cat "$r/run/gluur-hostname" 2> /dev/null)" = "$1" ] || fail "config: hostname, not $1: $(cat "$work/log")"; }
-keys=$r/var/lib/gluur/ssh/authorized_keys
 out=$r/var/lib/gluur/state/system
-for k in k1 k2; do ssh-keygen -q -t ed25519 -N '' -C $k -f "$work/$k"; done
+ssh-keygen -q -t ed25519 -N '' -C k1 -f "$work/k1"
+# "system-apply" checks and applies this one, see tests/login
+keys=$out/authorized_keys
 
 conf_root
 conf "empty partition"
@@ -772,12 +773,11 @@ runs "import " "server runs"
 
 conf_root
 echo x > "$r/card/gluur.toml"
-echo kvm-1 > "$r/want/hostname"; printf '%s\r' "$(cat "$work/k1.pub")" > "$r/want/authorized_keys"
+echo kvm-1 > "$r/want/hostname"; cp "$work/k1.pub" "$r/want/authorized_keys"
 conf "all"
-[ "$status" = 0 ] && cmp "$keys" "$work/k1.pub" && [ "$(stat -c %a "$keys")" = 600 ] || fail "config: keys: $(cat "$work/log")"
+[ "$status" = 0 ] && cmp "$keys" "$work/k1.pub" || fail "config: keys: $(cat "$work/log")"
 named kvm-1
 # At every start, whatever is with the card
-cp "$work/k2.pub" "$keys"
 : > "$r/unreadable"
 runs "import " "all"
 conf "damaged"
@@ -789,36 +789,26 @@ conf "no partition"
 [ "$status" = 0 ] || fail "config: no partition"
 named kvm-1
 runs "" "without the partition"
-# The keys of the image stay, and nothing is written twice
-printf '%s\r\n' "$(cat "$work/k2.pub")" > "$r/boot/authorized_keys"
-conf "keys in the image"
-cat "$work/k1.pub" "$work/k2.pub" | cmp - "$keys" || fail "config: keys of the image"
-before=$(stat -c %i "$keys")
-conf "again"
-[ "$(stat -c %i "$keys")" = "$before" ] || fail "config: the same keys are written again"
 in_root /usr/lib/gluur/identity > "$work/b" 2>&1 || :
 [ "$(cat "$r/var/lib/gluur/hostname")" = kvm-1 ] || fail "config: identity does not take the hostname"
 
 # Values that the program should not have let through
 long=$(printf '%064d' 0)
-for bad in "hostname a b" "hostname -a" "hostname $long" "hostname ../x" "hostname " \
-	"authorized_keys nonsense" "authorized_keys -----BEGIN OPENSSH PRIVATE KEY-----"; do
+for bad in "hostname a b" "hostname -a" "hostname $long" "hostname ../x" "hostname "; do
 	conf_root
 	mkdir -p "$out"
 	printf '%s\n' "${bad#* }" > "$out/${bad%% *}"
 	conf "$bad"
 	named ""
-	grep -q "NOT applied" "$work/log" && [ ! -e "$keys" ] || fail "config: accepted: $bad"
+	grep -q "NOT applied" "$work/log" || fail "config: accepted: $bad"
 done
-for link in hostname authorized_keys; do
-	conf_root
-	mkdir -p "$out"
-	echo good > "$r/good"; cp "$work/k1.pub" "$r/good-keys"
-	ln -s "/$([ $link = hostname ] && echo good || echo good-keys)" "$out/$link"
-	conf "link"
-	named ""
-	grep -q "NOT applied: $link" "$work/log" && [ ! -e "$keys" ] || fail "config: follows a link: $link"
-done
+conf_root
+mkdir -p "$out"
+echo good > "$r/good"
+ln -s /good "$out/hostname"
+conf "link"
+named ""
+grep -q "NOT applied: hostname" "$work/log" || fail "config: follows a link"
 
 # The program refuses or hangs; what was there before is applied
 conf_root
@@ -885,10 +875,10 @@ cp -a "$r" "$work/clean"
 steps=0
 for at in $(seq 1 150); do
 	rm -rf "$r"; cp -a "$work/clean" "$r"
-	for name in mv rm cp cat sync awk chmod umount; do
+	for name in mv rm cp cat sync chmod umount; do
 		[ $name = umount ] || rm -f "$r/stubs/$name"
 		[ $name != umount ] || mv "$r/stubs/umount" "$r/umount"
-		real=$(case $name in sync) echo : ;; umount) echo /umount ;; awk) echo /usr/bin/awk ;; *) echo /bin/$name ;; esac)
+		real=$(case $name in sync) echo : ;; umount) echo /umount ;; *) echo /bin/$name ;; esac)
 		stub $name <<-EOF
 			echo >> /count # two can run at the same time
 			[ ! -e /at ] || [ "\$(wc -l < /count)" -lt "\$(/bin/cat /at)" ] || kill -9 -1
@@ -907,7 +897,7 @@ for at in $(seq 1 150); do
 	[ "$ended" = no ] || break
 	steps=$at
 done
-[ "$steps" -gt 8 ] && [ "$steps" -lt 150 ] || fail "config: $steps places for a cut"
+[ "$steps" -gt 5 ] && [ "$steps" -lt 150 ] || fail "config: $steps places for a cut"
 rm -rf "$work/clean"
 echo "ok: config: runs the program when the partition is mounted, closes the setup when it is not; applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
 
@@ -930,13 +920,14 @@ cat > "$r/ssh.sh" <<-EOF
 	/usr/lib/gluur/ssh start; n "no key"
 	mkdir -p /var/lib/gluur/state/system; echo on > \$S; /usr/lib/gluur/ssh start; n "on without a key"
 	export PATH=/stub:\$PATH; mount -o remount,rw /boot; mv /keys /boot/authorized_keys
+	echo off > \$S; /usr/lib/gluur/system-apply start > /dev/null 2>&1
 	echo off > \$S; /usr/lib/gluur/ssh start; n "off wins over the key"
 	echo nonsense > \$S; /usr/lib/gluur/ssh start; n nonsense
 	echo on > /good; ln -sf /good \$S; /usr/lib/gluur/ssh start; n link
 	rm \$S; /usr/lib/gluur/ssh start; /usr/lib/gluur/ssh start; n "key in the image"
-	stat -c %a /var/lib/gluur/ssh/authorized_keys /var/lib/gluur/ssh/ssh_host_ed25519_key
+	stat -c %a /run/gluur-system/authorized_keys /var/lib/gluur/ssh/ssh_host_ed25519_key
 	/usr/sbin/sshd -T -h /var/lib/gluur/ssh/ssh_host_ed25519_key | tr A-Z a-z | grep -E '^(permitrootlogin|permitemptypasswords|passwordauthentication|kbdinteractiveauthentication) ' | sort
-	grep -c . /var/lib/gluur/ssh/authorized_keys
+	grep -c . /run/gluur-system/authorized_keys
 	echo off > \$S; /usr/lib/gluur/ssh stop; n off
 	/usr/lib/gluur/ssh start; n start
 	: > /boot/start_ssh_once; /usr/lib/gluur/ssh start; n once; ls /boot/start_ssh_once 2>&1; grep -c ' /boot tmpfs ro' /proc/mounts
@@ -983,14 +974,14 @@ cat > "$work/a" <<-'EOF'
 	restart 1
 	384
 	600
-	5
+	4
 	The ECDSA host key is a new one, with P-384
 	384
 	600
-	5
+	4
 	384
 	600
-	5
+	4
 EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"

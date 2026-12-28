@@ -12,23 +12,15 @@ gluur_state=/var/lib/gluur/state
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
 WISH=$gluur_state/system/ssh
-DIR=/var/lib/gluur/ssh # host keys, and the keys that may log in as root
+DIR=/var/lib/gluur/ssh # host keys
 
-import_keys() {
-	[ -s "/boot/authorized_keys" ] || return 0
-	: >> "$DIR/authorized_keys"
-	tr -d '\r' < "/boot/authorized_keys" | while read -r key || [ -n "$key" ]; do
-		grep -qxF -- "$key" "$DIR/authorized_keys" ||
-			printf '%s\n' "$key" >> "$DIR/authorized_keys"
-	done
-}
-
+# What counts is the list that sshd gets, see "set_keys" in system-apply.
 wanted() {
 	if [ ! -e "$WISH" ] && [ ! -L "$WISH" ]; then
 		# The server says the same in the page.
-		count_keys "/boot/authorized_keys" > /dev/null || count_keys "$gluur_state/system/authorized_keys" > /dev/null
+		[ -s "$KEYS" ]
 	elif [ -f "$WISH" ] && [ ! -L "$WISH" ] && [ "$(cat "$WISH")" = on ]; then
-		count_keys "$DIR/authorized_keys" > /dev/null || count_keys "/boot/authorized_keys" > /dev/null || root_has_password || {
+		[ -s "$KEYS" ] || root_has_password || {
 			echo "There is no key and no password for SSH"
 			return 1
 		}
@@ -51,7 +43,6 @@ start() {
 			return 0
 		fi
 	fi
-	import_keys
 	# No RSA: making that key can take longer than the web page waits.
 	# ECDSA is there for clients that do not know Ed25519.
 	for type in ed25519 ecdsa; do
@@ -82,7 +73,7 @@ start() {
 	rm -f "$SSHD_PID"
 	# shellcheck disable=SC2046 # options without spaces
 	/usr/sbin/sshd "$@" -h "$DIR/ssh_host_ed25519_key" -h "$DIR/ssh_host_ecdsa_key" \
-		-o AuthorizedKeysFile="$DIR/authorized_keys" -o PidFile="$SSHD_PID" $(sshd_rules) || return 1
+		-o AuthorizedKeysFile="$KEYS" -o PidFile="$SSHD_PID" $(sshd_rules) || return 1
 	# It is in the background before it listens.
 	tries=0
 	until sshd_runs; do

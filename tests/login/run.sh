@@ -55,11 +55,16 @@ hash_of() { # password, rounds
 password_file() { # contents
 	(umask 077 && printf '%s\n' "$1" > "$S/new") && mv -T "$S/new" "$S/root-password"
 }
+# The list as the server writes it. Without a file: it is removed.
+keys() {
+	[ $# -gt 0 ] || { rm -f "$S/authorized_keys"; return; }
+	(umask 077 && cat "$@" > "$S/new") && mv -T "$S/new" "$S/authorized_keys"
+}
 wish() { echo "$1" > "$S/new" && mv -T "$S/new" "$S/ssh"; }
 
 printf '#!/bin/sh\necho x >> "%s/asked"\ncat "%s/password"\n' "$work" "$work" > "$work/askpass"
 chmod 755 "$work/askpass"
-ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+for k in key key2 key3; do ssh-keygen -q -t ed25519 -N '' -C "my $k" -f "$work/$k"; done
 echo 1 > "$work/from"
 login() { # user, more options for ssh; each time from another address
 	who=$1
@@ -74,7 +79,7 @@ with_password() { # password, user
 	: > "$work/asked"
 	login "${2:-root}" -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=5
 }
-with_key() { login root -i "$work/key" -o IdentitiesOnly=yes -o PasswordAuthentication=no; }
+with_key() { login root -i "$work/${1:-key}" -o IdentitiesOnly=yes -o PasswordAuthentication=no; }
 yes_() { [ "$("$@")" = in ] || fail "$step: cannot log in: $*: $(cat "$work/ssh-said"; logs | tail -n 20)"; }
 # Refused because of the login, and for no other reason
 no_() {
@@ -91,11 +96,12 @@ gives() { # status, command
 }
 # A session that stays open; $session ends with it.
 open_session() {
-	command='echo in; exec sleep 600' with_key > "$work/session" &
+	command='echo in; exec sleep 600' with_key "${1:-key}" > "$work/session" &
 	session=$!
 	for _ in $(seq 100); do [ ! -s "$work/session" ] || return 0; sleep 0.1; done
 	fail "$step: no session"
 }
+stays() { sleep 0.5; kill -0 "$session" 2> /dev/null || fail "$step: an open session ends"; }
 ends() { for _ in $(seq 100); do kill -0 "$session" 2> /dev/null || return 0; sleep 0.1; done; fail "$step: an open session stays"; }
 
 # shellcheck disable=SC2016
@@ -131,7 +137,8 @@ no_ with_password "$H1"
 echo "ok: root can log in with the password, 3 tries for each connection; no other user can"
 
 step="key and password"
-cp "$work/key.pub" "$r/var/lib/gluur/ssh/authorized_keys"
+keys "$work/key.pub"
+gives 0 changed
 yes_ with_key
 yes_ with_password "$P1"
 
@@ -323,6 +330,7 @@ echo "ok: off ends open sessions; the choice and the password stay after a resta
 
 step="for one time"
 rm "$S/ssh"
+keys
 rm -f "$r/run/gluur-system/once"
 gives 0 changed
 ! sshd_of_root || fail "$step: on without a wish"
@@ -355,7 +363,8 @@ for from in "$S/authorized_keys" "$r/boot/authorized_keys"; do
 	: > "$from"
 	again
 	! sshd_of_root || fail "$step: the file is empty"
-	cp "$work/key.pub" "$from"
+	rm "$from"
+	(umask 077 && cat "$work/key.pub" > "$from")
 	again
 	sshd_of_root && [ ! -e "$S/ssh" ] || fail "$step"
 	yes_ with_key
@@ -373,6 +382,129 @@ for from in "$S/authorized_keys" "$r/boot/authorized_keys"; do
 done
 rm -f "$S/ssh" "$S/authorized_keys" "$r/boot/authorized_keys"
 echo "ok: without a choice SSH is on if there is a key, in the image or from the owner; off stays off, with a key too"
+
+step="a new key"
+password_file '!'
+wish off
+gives 0 changed
+wish on
+gives 1 changed
+! sshd_of_root || fail "$step: on with nothing to log in"
+keys "$work/key.pub"
+gives 0 changed
+yes_ with_key
+no_ with_key key2
+open_session
+keys "$work/key.pub" "$work/key2.pub"
+gives 0 changed
+stays
+yes_ with_key key2
+step="a removed key"
+keys "$work/key2.pub"
+gives 0 changed
+ends
+no_ with_key
+yes_ with_key key2
+step="another name"
+open_session key2
+sed 's/my key2/new name/' "$work/key2.pub" > "$work/renamed"
+keys "$work/renamed"
+gives 0 changed
+stays
+step="the last key"
+keys
+gives 0 changed
+ends
+! sshd_of_root || fail "$step: sshd runs"
+again
+! sshd_of_root || fail "$step: sshd runs after a start"
+password_file "$H1"
+gives 0 changed
+yes_ with_password "$P1"
+for k in key key2; do no_ with_key $k; done
+wish off; gives 0 changed; wish on; gives 0 changed
+for k in key key2; do no_ with_key $k; done
+yes_ with_password "$P1"
+echo "ok: a new key works at once, a removed one does not, and its open session ends; after the last one without a password SSH is off"
+
+step="a key in the image"
+printf '# mine\r\n\r\n%s' "$(cat "$work/key3.pub")" > "$r/boot/authorized_keys"
+keys "$work/key.pub" "$work/key3.pub"
+gives 0 changed
+yes_ with_key; yes_ with_key key3
+open_session key3
+keys "$work/key.pub"
+gives 0 changed
+stays # it is still in the image
+keys
+gives 0 changed
+ends # one key went
+yes_ with_key key3
+no_ with_key
+again
+yes_ with_key key3
+no_ with_key
+echo "ok: a key in /boot stays, whatever happens to the list of the page"
+
+step="left over"
+# As a system before this one stored it: a key that is removed, and one added by hand
+old=$r/var/lib/gluur/ssh/authorized_keys
+cat "$work/key.pub" "$work/key2.pub" > "$old"
+cp "$old" "$old.tmp"
+again
+[ ! -e "$old" ] && [ ! -e "$old.tmp" ] || fail "$step: still there"
+for k in key key2; do no_ with_key $k; done
+yes_ with_key key3
+rm "$r/boot/authorized_keys"
+echo "ok: keys that an older system left over are gone at the start"
+
+damaged() {
+	gives 0 changed # the server must not turn SSH off for this
+	no_ with_key
+	yes_ with_password "$P1"
+	keys "$work/key.pub"
+	gives 0 changed
+	yes_ with_key
+}
+keys "$work/key.pub"
+gives 0 changed
+printf 'nonsense\n' > "$work/line"
+printf 'command="/bin/sh" %s\n' "$(cat "$work/key2.pub")" > "$work/options"
+cut -c 1-60 "$work/key2.pub" > "$work/cut"
+head -c 70000 /dev/zero | tr '\0' '#' > "$work/big"
+for with in line options cut key big; do
+	step="damaged: $with"
+	keys "$work/key.pub" "$work/$with"
+	damaged
+done
+step="damaged: empty"; keys /dev/null; damaged
+step="damaged: mode"; chmod 644 "$S/authorized_keys"; damaged
+step="damaged: a link"; mv "$S/authorized_keys" "$S/other"; ln -s other "$S/authorized_keys"; damaged
+step="damaged: a folder"; rm "$S/authorized_keys"; mkdir "$S/authorized_keys"
+gives 0 changed; no_ with_key; rmdir "$S/authorized_keys"
+step="damaged, and a start"; keys "$work/key.pub" "$work/line"; again; no_ with_key
+step="damaged list in the image"
+cat "$work/key3.pub" "$work/line" > "$r/boot/authorized_keys"
+keys "$work/key.pub"
+gives 0 changed
+yes_ with_key
+no_ with_key key3
+rm "$r/boot/authorized_keys"
+step="no place for the list"
+gives 0 changed
+open_session
+mkdir "$r/run/gluur-system/authorized_keys.new"
+gives 1 changed
+ends
+no_ with_key
+yes_ with_password "$P1"
+rmdir "$r/run/gluur-system/authorized_keys.new"
+gives 0 changed
+yes_ with_key
+keys
+rm -f "$S/ssh"
+gives 0 changed
+echo "ok: of a damaged list no key works, and SSH with the password stays; the old list never counts"
 
 step="the server has other mounts"
 wish on
@@ -410,7 +542,7 @@ for secret in SaltForTest "horse" "$P2" "$P3"; do
 	! grep -qF "$secret" "$r/trace" || fail "$step: as an argument"
 	! logs | grep -qF "$secret" || fail "$step: in the log: $(logs | grep -F "$secret" | cut -c 1-80)"
 done
-for line in "root: no password" "root: has the password" "SSH: on" "SSH: off" "Accepted password for root" "Failed password for root"; do
+for line in "root: no password" "root: has the password" "SSH: on" "SSH: off" "SSH: number of keys: 1" "SSH: the list of keys from the page is not valid" "Accepted password for root" "Failed password for root"; do
 	logs | grep -q "$line" || fail "the log does not say: $line"
 done
 echo "ok: the log says what changed, and has no password and no hash"

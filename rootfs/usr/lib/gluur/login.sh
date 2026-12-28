@@ -7,6 +7,10 @@ SHADOW=/run/gluur-shadow          # /etc/shadow is a link to it
 SYSTEM=/run/gluur-system          # for root only
 # shellcheck disable=SC2034 # used by the others
 RULES=$SYSTEM/rules ONCE=$SYSTEM/once
+# The keys that may log in as root, and nothing else in it. Only "system-apply"
+# writes it. In memory, so that no key from before a restart can come back.
+# shellcheck disable=SC2034 # used by the others
+KEYS=$SYSTEM/authorized_keys
 SSHD_PID=$SYSTEM/sshd.pid # sshd writes it when it listens, and removes it at its end
 [ -d $SYSTEM ] || mkdir -m 700 $SYSTEM
 

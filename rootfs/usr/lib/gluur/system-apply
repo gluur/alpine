@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
-# Root's password, SSH and the clock, as the files "root-password", "ssh" and
-# "time" in the state folder say. The server writes them, or the import from the
-# configuration partition. They are checked here again.
+# Root's password and keys, SSH and the clock, as the files "root-password",
+# "authorized_keys", "ssh" and "time" in the state folder say. The server writes
+# them, or the import from the configuration partition. They are checked here again.
 #
 # system-apply start   at the start of the system, without the clock: see gluur-time
 # system-apply now     after a change
@@ -83,6 +83,76 @@ set_password() {
 	[ $valid = yes ]
 }
 
+# Adds the keys of one file to the new list: all of them, or none if a line is
+# wrong. "strict": only lines that begin with the key, as the server has them,
+# without options.
+take_keys() { # name for the log, file, mode or "any", strict or not
+	[ -e "$2" ] || [ -L "$2" ] || return 0
+	if [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c %s "$2")" -le 65536 ] &&
+		{ [ "$3" = any ] || [ "$(stat -c '%u %a' "$2")" = "0 $3" ]; } &&
+		! grep -q 'PRIVATE KEY' "$2" &&
+		# awk: a last line without its end.
+		tr -d '\r' < "$2" | awk '!/^[ \t]*(#|$)/' > $KEYS.part; then
+		[ -s $KEYS.part ] || return 0
+		if { [ "$4" != strict ] || ! grep -qvE '^(ssh-|ecdsa-sha2-|sk-)' $KEYS.part; } &&
+			[ "$(ssh-keygen -l -f - < $KEYS.part 2> /dev/null | wc -l)" -eq "$(wc -l < $KEYS.part)" ]; then
+			cat $KEYS.part >> $KEYS.new
+			return
+		fi
+	fi
+	say "SSH: the list of keys $1 is not valid, so none of its keys works"
+}
+
+make_keys() {
+	printf '' > $KEYS.new && take_keys "from the page" "$FROM/authorized_keys" 600 strict &&
+		take_keys "in /boot" /boot/authorized_keys any no
+}
+
+# Whether the old list has a key that is not in the new one. A name alone, which
+# comes after the key, is no difference; options before it are.
+key_gone() {
+	[ -s $KEYS ] && awk -v new=$KEYS.new '
+		function key(line, field, n, i, s) {
+			n = split(line, field, /[ \t]+/)
+			for (i = 1; i <= n; i++) { s = s field[i] " "; if (field[i] ~ /^AAAA/) return s }
+			return line
+		}
+		BEGIN { while ((getline line < new) > 0) there[key(line)] }
+		!(key($0) in there) { gone = 1 }
+		END { exit !gone }' $KEYS
+}
+
+# Makes the list for sshd from the files that say it: what the page stores, and
+# the keys in the image. sshd does not read these two itself, because it takes the
+# good lines of a damaged file, and the page says that none of them count.
+# Sets "gone" and "ended" if a key that worked does not any more.
+set_keys() {
+	gone=no
+	if make_keys; then
+		! key_gone || gone=yes ended=yes
+		if cmp -s $KEYS.new $KEYS; then
+			rm -f $KEYS.new $KEYS.part
+			return 0
+		elif mv $KEYS.new $KEYS; then
+			rm -f $KEYS.part
+			say "SSH: number of keys: $(wc -l < $KEYS)"
+			return 0
+		fi
+	fi
+	[ ! -s $KEYS ] || gone=yes ended=yes
+	rm -f $KEYS $KEYS.new $KEYS.part
+	say "SSH: the list of keys could not be made, so there is none"
+	return 1
+}
+
+# Systems before this one kept the list on the card, with keys that the owner
+# may have removed since then.
+forget_old_keys() {
+	set -- /var/lib/gluur/ssh/authorized_keys /var/lib/gluur/ssh/authorized_keys.tmp
+	[ -e "$1" ] || [ -L "$1" ] || [ -e "$2" ] || return 0
+	rm -f "$@" && sync && say "SSH: the list of keys of an older system is removed"
+}
+
 end_sessions() {
 	pkill -x sshd-session
 	pkill -x sshd-auth
@@ -112,8 +182,8 @@ set_ssh() {
 	[ $running = no ] || say "SSH: off"
 	if [ "$(cat "$FROM/ssh" 2> /dev/null)" = on ]; then
 		say "SSH: off, because root has no key and no password"
-		# After "locked" that is what was asked for, after "on" it is not.
-		[ "$old" != "$hash" ]
+		# After "locked" and after the last key that is what was asked for, after "on" it is not.
+		[ "$old" != "$hash" ] || [ $gone = yes ]
 	fi
 }
 
@@ -132,13 +202,17 @@ start)
 	one_at_a_time || exit 1
 	status=0
 	set_password || status=1
+	set_keys || status=1
+	forget_old_keys || status=1
 	/usr/lib/gluur/ssh start 9>&- || status=1
+	[ $ended = no ] || end_sessions
 	exit $status
 	;;
 now)
 	one_at_a_time || exit 1
 	status=0
 	set_password || status=1
+	set_keys || status=1
 	set_ssh 9>&- || status=1
 	[ $ended = no ] || end_sessions
 	# This says in the log what is wrong. It must not cost root its password, and

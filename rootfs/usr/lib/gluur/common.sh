@@ -65,16 +65,6 @@ show_node() {
 }
 hide_node() { rm -f "/dev/$1"; }
 
-# How many public keys there are in a file. Fails if there is none, or a line
-# that is not one.
-count_keys() {
-	[ -s "$1" ] || return 1
-	! grep -q 'PRIVATE KEY' "$1" || return 1
-	lines=$(grep -vcE '^[[:space:]]*(#|$)' "$1")
-	[ "$lines" -gt 0 ] && [ "$(tr -d '\r' < "$1" | ssh-keygen -l -f - 2> /dev/null | wc -l)" -eq "$lines" ] || return 1
-	echo "$lines"
-}
-
 kill_pidfile() {
 	[ -e "$1" ] || return 0
 	kill "$(cat "$1")" 2> /dev/null || :
