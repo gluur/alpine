@@ -402,9 +402,10 @@ yes_ with_key key2
 step="a removed key"
 keys "$work/key2.pub"
 gives 0 changed
-ends
 no_ with_key
 yes_ with_key key2
+stays
+kill "$session"
 step="another name"
 open_session key2
 sed 's/my key2/new name/' "$work/key2.pub" > "$work/renamed"
@@ -412,20 +413,24 @@ keys "$work/renamed"
 gives 0 changed
 stays
 step="the last key"
-keys
+# Without a password the server switches SSH off first, and then removes the file.
+wish off
 gives 0 changed
 ends
+keys
+gives 0 changed
 ! sshd_of_root || fail "$step: sshd runs"
 again
 ! sshd_of_root || fail "$step: sshd runs after a start"
 password_file "$H1"
+wish on
 gives 0 changed
 yes_ with_password "$P1"
 for k in key key2; do no_ with_key $k; done
 wish off; gives 0 changed; wish on; gives 0 changed
 for k in key key2; do no_ with_key $k; done
 yes_ with_password "$P1"
-echo "ok: a new key works at once, a removed one does not, and its open session ends; after the last one without a password SSH is off"
+echo "ok: a new key works at once, a removed one does not, and its open session goes on; after the last one without a password SSH is off"
 
 step="a key in the image"
 printf '# mine\r\n\r\n%s' "$(cat "$work/key3.pub")" > "$r/boot/authorized_keys"
@@ -435,10 +440,10 @@ yes_ with_key; yes_ with_key key3
 open_session key3
 keys "$work/key.pub"
 gives 0 changed
-stays # it is still in the image
 keys
 gives 0 changed
-ends # one key went
+stays
+kill "$session"
 yes_ with_key key3
 no_ with_key
 again
@@ -495,7 +500,8 @@ gives 0 changed
 open_session
 mkdir "$r/run/gluur-system/authorized_keys.new"
 gives 1 changed
-ends
+stays
+kill "$session"
 no_ with_key
 yes_ with_password "$P1"
 rmdir "$r/run/gluur-system/authorized_keys.new"

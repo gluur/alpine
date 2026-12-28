@@ -76,7 +76,7 @@ server starts become children of the server, and `sshd` must outlive it.
   `/usr/share/gluur/shadow`, in which all accounts are locked. If that fails, no
   password works and the start goes on.
 - When the password changes or goes, and when SSH is switched off, open SSH
-  sessions end, and also when a key is removed. A new key does not end them.
+  sessions end. A new or removed key does not end them.
 - `system-apply` makes the list of keys that `sshd` reads, in
   `/run/gluur-system/authorized_keys`, at each start and after each change: the
   keys of the page, `/var/lib/gluur/state/system/authorized_keys`, and those in

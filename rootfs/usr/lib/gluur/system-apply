@@ -108,28 +108,13 @@ make_keys() {
 		take_keys "in /boot" /boot/authorized_keys any no
 }
 
-# Whether the old list has a key that is not in the new one. A name alone, which
-# comes after the key, is no difference; options before it are.
-key_gone() {
-	[ -s $KEYS ] && awk -v new=$KEYS.new '
-		function key(line, field, n, i, s) {
-			n = split(line, field, /[ \t]+/)
-			for (i = 1; i <= n; i++) { s = s field[i] " "; if (field[i] ~ /^AAAA/) return s }
-			return line
-		}
-		BEGIN { while ((getline line < new) > 0) there[key(line)] }
-		!(key($0) in there) { gone = 1 }
-		END { exit !gone }' $KEYS
-}
-
 # Makes the list for sshd from the files that say it: what the page stores, and
 # the keys in the image. sshd does not read these two itself, because it takes the
 # good lines of a damaged file, and the page says that none of them count.
-# Sets "gone" and "ended" if a key that worked does not any more.
+# Open sessions go on when their key is not in the list: the owner ends them by
+# switching SSH off.
 set_keys() {
-	gone=no
 	if make_keys; then
-		! key_gone || gone=yes ended=yes
 		if cmp -s $KEYS.new $KEYS; then
 			rm -f $KEYS.new $KEYS.part
 			return 0
@@ -139,7 +124,6 @@ set_keys() {
 			return 0
 		fi
 	fi
-	[ ! -s $KEYS ] || gone=yes ended=yes
 	rm -f $KEYS $KEYS.new $KEYS.part
 	say "SSH: the list of keys could not be made, so there is none"
 	return 1
@@ -182,8 +166,8 @@ set_ssh() {
 	[ $running = no ] || say "SSH: off"
 	if [ "$(cat "$FROM/ssh" 2> /dev/null)" = on ]; then
 		say "SSH: off, because root has no key and no password"
-		# After "locked" and after the last key that is what was asked for, after "on" it is not.
-		[ "$old" != "$hash" ] || [ $gone = yes ]
+		# After "locked" that is what was asked for, after "on" it is not.
+		[ "$old" != "$hash" ]
 	fi
 }
 
@@ -205,7 +189,6 @@ start)
 	set_keys || status=1
 	forget_old_keys || status=1
 	/usr/lib/gluur/ssh start 9>&- || status=1
-	[ $ended = no ] || end_sessions
 	exit $status
 	;;
 now)
