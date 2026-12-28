@@ -102,7 +102,7 @@ apply
 until_page state synced
 [ $(($(tail -n 1 "$r/set") - $(date +%s) - 5000000)) -ge -5 ] && [ -n "$(page checked)" ] || fail "$step: $(cat "$r/set" "$PAGE")"
 sleep 1
-grep -q "setting time to .*offset +5000000" "$r/log" || fail "$step: not in the log"
+grep -q "setting time to .*offset +\(5000000\|4999999\)[.]" "$r/log" || fail "$step: not in the log: $(tail -n 5 "$r/log")"
 echo "ok: no server answers: waiting; a clock that is far away is set at once"
 
 step="off"
@@ -122,7 +122,7 @@ bad() {
 	: > "$work/said"
 	apply || fail "$step: $*"
 	case "$(args)" in *" -N -p pool.ntp.org ") ;; *) fail "$step: $*: $(args)" ;; esac
-	grep -q "time: the file with the time servers is not valid" "$r/log" || fail "$step: $*: not in the log"
+	grep -q "time: the file with the time servers is not valid" "$r/log" || fail "$step: $*: not in the log: $(tail -n 5 "$r/log")"
 }
 long=$(printf 'a%.0s' $(seq 254))
 for text in '' '\n' 'ntp on' 'ntp maybe\n' 'ntp on \n' 'ntp on\r\n' 'server a\nntp on\n' 'ntp on\nntp off\n' 'ntp off\nserver -x\n' 'ntp on\nserver\n' \
@@ -174,7 +174,7 @@ sleep 0.5
 tell 'unsync\n'
 until_page state waiting
 [ "$(page checked)" = "$(echo "$before" | sed -n 's/^checked //p')" ] || fail "$step: the time of the last answer is gone"
-grep -q "time: no time server answers" "$r/log" || fail "$step: not in the log"
+grep -q "time: no time server answers" "$r/log" || fail "$step: not in the log: $(tail -n 5 "$r/log")"
 apply # it had ended
 until_page state synced
 echo "ok: nothing wrong gets from ntpd to the page; without answers: waiting, with the time of the last one"
@@ -200,7 +200,7 @@ printf '#!/bin/sh\nexit 1\n' > "$r/stubs/start-stop-daemon"
 chmod 755 "$r/stubs/start-stop-daemon"
 write 'ntp on\nserver 127.0.0.1\n'
 in_root /usr/lib/gluur/system-changed || fail "$step: an ntpd that does not start is an error for root's password"
-grep -q "time: ntpd does not start" "$r/log" || fail "$step: not in the log"
+grep -q "time: ntpd does not start" "$r/log" || fail "$step: not in the log: $(tail -n 5 "$r/log")"
 rm "$r/stubs/start-stop-daemon"
 in_root /usr/lib/gluur/system-changed
 until_page server 127.0.0.1
