@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# Loads the vendor's kernel modules, in the vendor's order (S00kmod, S25wifimod).
+# Loads the kernel modules of the board: for Linux 5.10 all of the vendor, in the vendor's
+# order (S00kmod, S25wifimod), and for a newer one those that the server needs.
 . /usr/lib/gluur/common.sh
 failed=0
 
@@ -29,15 +30,25 @@ aic8800() {
 	done
 }
 
-# Whether there is a chip. Only after a request the bus looks for one. That is also
-# all that the driver of the AIC8800 does before it waits, and without a chip it
-# leaves errors in the log.
+# Whether there is a chip. The bus looks for one only once, before the pins are set, so
+# it has to look again. The vendor's Linux 5.10 has a file for that. In a newer Linux
+# the driver lets go of the slot for Wi-Fi, which takes no SD cards, and takes it again.
+# Without a chip the driver of the AIC8800 leaves errors in the log.
 chip() {
-	rescan=
-	for f in /sys/class/mmc_host/*/rescan; do [ ! -e "$f" ] || rescan=$f; done
-	[ -n "$rescan" ] || return 0 # another kernel, so let the drivers look
+	rescan='' slot=''
+	for f in /sys/class/mmc_host/*; do
+		[ ! -e "$f/rescan" ] || rescan=$f/rescan
+		[ ! -e "$f/device/of_node/no-sd" ] || slot=$(realpath "$f/device")
+	done
+	if [ -n "$rescan" ]; then
+		echo 1 > "$rescan" || return 0
+	elif [ -n "$slot" ] && driver=$(realpath "$slot/driver") && [ -e "$driver/unbind" ]; then
+		echo "${slot##*/}" > "$driver/unbind"
+		echo "${slot##*/}" > "$driver/bind" || return 0
+	else
+		return 0 # another kernel, so let the drivers look
+	fi
 	i=0
-	echo 1 > "$rescan" || return 0
 	while [ $i -lt 5 ]; do
 		for card in /sys/bus/sdio/devices/*; do [ ! -e "$card" ] || return 0; done
 		sleep 1
@@ -46,19 +57,22 @@ chip() {
 	return 1
 }
 
-case "${1:-}" in
-start)
-	load soph_sys
-	load soph_base
-	load soph_rtos_cmdqu
-	load soph_fast_image
-	# Our kernel's module needs this, or it uses GPIO 353 as the reset of a
-	# sensor and makes no /proc/lt_int. The stock module has no such parameter.
+# Our kernel's module needs this, or it uses GPIO 353 as the reset of a
+# sensor and makes no /proc/lt_int. The stock module has no such parameter.
+receiver() {
 	if module_has_parameter "$(module_file soph_mipi_rx)" lt_int; then
 		load soph_mipi_rx lt_int=1
 	else
 		load soph_mipi_rx
 	fi
+}
+
+for_linux_5() {
+	load soph_sys
+	load soph_base
+	load soph_rtos_cmdqu
+	load soph_fast_image
+	receiver
 	load soph_snsr_i2c
 	load soph_vi
 	load soph_vpss
@@ -76,6 +90,27 @@ start)
 	load soph_mon
 	load soph_pwm
 	load soph_wiegand
+}
+
+# Watchdog, temperature and clock are inside this kernel. The server uses no others.
+for_linux_7() {
+	load soph_sys
+	load soph_base
+	receiver
+	load soph_vi
+	load soph_vpss
+	load soph_vcodec
+	load soph_jpeg
+	load soph_vc_driver MaxVencChnNum=9 MaxVdecChnNum=9
+	load nk_srtp
+}
+
+case "${1:-}" in
+start)
+	case "$(uname -r)" in
+	5.*) for_linux_5 ;;
+	*) for_linux_7 ;;
+	esac
 	;;
 wifi)
 	chip || exit 3
