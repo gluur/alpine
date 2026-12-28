@@ -7,6 +7,7 @@
 LEAST=5    # seconds until the next try
 MOST=300   # the longest, and also how long a server has to run to count as good
 PATIENCE=25
+NOW=/run/gluur-server # process, address and port of the server that runs, for the guard
 gluur_program=/usr/bin/gluur gluur_state=/var/lib/gluur/state
 gluur_versions='' gluur_listen=0.0.0.0:443 gluur_usb_id='' gluur_board='' gluur_options='' gluur_system='' gluur_system_keys=''
 # shellcheck disable=SC1091
@@ -67,9 +68,13 @@ while [ $ending = no ]; do
 		# shellcheck disable=SC2086 # several options
 		"$gluur_program" "$@" $gluur_options < /dev/null &
 		child=$!
+		address=${gluur_listen%:*}
+		address=${address#[}
+		echo "$child ${address%]} ${gluur_listen##*:}" > $NOW.new && mv $NOW.new $NOW
 		[ $ending = no ] || kill $child 2> /dev/null
 		while kill -0 $child 2> /dev/null; do wait $child; done
 		child=''
+		rm -f $NOW
 		finish
 	fi
 	[ $ending = no ] || break

@@ -12,5 +12,7 @@
 ::respawn:/usr/lib/gluur/time watch
 
 ::ctrlaltdel:/sbin/reboot
+# From now on the guard waits three minutes, then it ends this by force.
+::shutdown:/bin/touch /run/gluur-ends
 # If a service hangs, the device restarts all the same.
 ::shutdown:/usr/bin/timeout -s KILL 90 /sbin/openrc shutdown

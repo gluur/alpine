@@ -5,13 +5,17 @@
 //   gluur-card mark KEPT ONCE            replaces the older copy, such as "mark b no"
 //   gluur-card link NUMBER START COUNT   adds logical partition 8 or 9, in sectors, behind the one before it
 //   gluur-card guard                     see guard() below
+//   gluur-card answers ADDRESS PORT      whether the server there answers over TLS: status 0, or 1 if not, or 3 if it has too many connections
 //
 // The format of the mark: images/nanokvm/mark.py in gluur/gluur.
 #define _GNU_SOURCE // O_DIRECT
+#include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/blkpg.h>
 #include <linux/watchdog.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -206,12 +211,186 @@ static int word(const char *line, const char *name, char *value, size_t size)
 	return 1;
 }
 
-// Runs from the first moment, outside of all services. It feeds the hardware watchdog, as soon as that is there. If this is a trial and
-// neither the server nor the mark says after 15 minutes that this system stays, it restarts the device: in order, and by force two
-// minutes later. The boot loader has cleared the mark, so the other system starts then.
+// In a process of its own: that may wait.
+static void say(const char *text)
+{
+	if (fork() == 0) {
+		signal(SIGTERM, SIG_DFL);
+		execl("/bin/busybox", "logger", "-p", "daemon.crit", text, (char *)NULL);
+		_exit(1);
+	}
+}
+
+static int read_text(const char *path, char *to, size_t size)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t got = fd >= 0 ? read(fd, to, size - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	to[got > 0 ? got : 0] = 0;
+	return got > 0 ? (int)got : 0;
+}
+
+// Connections to a local port, open ones and those that wait
+static int connections(int port)
+{
+	static const char *const lists[2] = {"/proc/net/tcp", "/proc/net/tcp6"};
+	int found = 0;
+	for (int i = 0; i < 2; i++) {
+		char line[512];
+		unsigned int local, state;
+		FILE *f = fopen(lists[i], "re");
+		while (f != NULL && fgets(line, sizeof line, f) != NULL)
+			// Not those that listen (0x0a) and those that are over (0x06)
+			found += sscanf(line, " %*d: %*[0-9A-F]:%x %*[0-9A-F]:%*x %x", &local, &state) == 2 && (int)local == port && state != 0x0a && state != 0x06;
+		if (f != NULL)
+			fclose(f);
+	}
+	return found;
+}
+
+// The first message of TLS 1.3, for which every server has an answer. The key is a point that everybody knows: nothing secret follows.
+static const unsigned char HELLO[] = {
+	0x16, 3, 1, 0, 142, 1, 0, 0, 138, 3, 3, // record, client hello, version
+	'g', 'l', 'u', 'u', 'r', '-', 'c', 'a', 'r', 'd', ' ', 'l', 'o', 'o', 'k', 's', ' ', 'f', 'o', 'r', ' ', 't', 'h', 'e', ' ', 's', 'e', 'r', 'v', 'e', 'r', '.',
+	0, 0, 6, 0x13, 1, 0x13, 2, 0x13, 3, 1, 0, 0, 91, // no session, three ciphers, no compression, 91 bytes of extensions
+	0, 0x2b, 0, 3, 2, 3, 4, // TLS 1.3
+	0, 0x0a, 0, 4, 0, 2, 0, 0x1d, // X25519
+	0, 0x0d, 0, 20, 0, 18, 4, 3, 5, 3, 6, 3, 8, 4, 8, 5, 8, 6, 8, 7, 4, 1, 5, 1, // signatures
+	0, 0x33, 0, 38, 0, 36, 0, 0x1d, 0, 32, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0x2d, 0, 2, 1, 1, // sessions, which nobody uses here
+	0, 0x17, 0, 0,
+};
+
+#define MANY 40 // the server takes 64 at a time
+
+// Any TLS record counts, also one that says no, and so does the end of the connection: the server does that itself. If it hangs, the kernel
+// still takes the connection, but then nothing comes. The certificate does not matter.
+static int answers(const char *address, int port)
+{
+	struct sockaddr_in four = {.sin_family = AF_INET, .sin_port = htons(port)};
+	struct sockaddr_in6 six = {.sin6_family = AF_INET6, .sin6_port = htons(port)};
+	int is_six = strchr(address, ':') != NULL;
+	if (strcmp(address, "0.0.0.0") == 0)
+		address = "127.0.0.1";
+	else if (strcmp(address, "::") == 0)
+		address = "::1";
+	if (inet_pton(is_six ? AF_INET6 : AF_INET, address, is_six ? (void *)&six.sin6_addr : (void *)&four.sin_addr) != 1)
+		return 0;
+	int fd = socket(is_six ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	struct timeval limit = {.tv_sec = 30};
+	unsigned char kind;
+	int good = 0;
+	if (fd >= 0 && setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit) == 0 && setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) == 0 &&
+		connect(fd, is_six ? (struct sockaddr *)&six : (struct sockaddr *)&four, is_six ? sizeof six : sizeof four) == 0 &&
+		send(fd, HELLO, sizeof HELLO, MSG_NOSIGNAL) == sizeof HELLO) {
+		ssize_t got = recv(fd, &kind, 1, 0);
+		good = got == 0 || (got < 0 && errno == ECONNRESET) || (got == 1 && (kind == 0x16 || kind == 0x15));
+	}
+	if (fd >= 0)
+		close(fd);
+	return good;
+}
+
+// Whether the server writes an update. That can take long, and nothing may end it.
+static int installs(void)
+{
+	DIR *all = opendir("/proc");
+	struct dirent *one;
+	int found = 0;
+	while (all != NULL && !found && (one = readdir(all)) != NULL) {
+		char path[300], line[256];
+		if (*one->d_name < '0' || *one->d_name > '9')
+			continue;
+		snprintf(path, sizeof path, "/proc/%s/cmdline", one->d_name);
+		int size = read_text(path, line, sizeof line);
+		char *role = line + strlen(line) + 1;
+		found = role + 12 <= line + size && memcmp(role, "role\0update", 12) == 0;
+	}
+	if (all != NULL)
+		closedir(all);
+	return found;
+}
+
+// server-run writes it while a server runs: its process, address and port.
+#define SERVER "/run/gluur-server"
+#define NOTE "/var/lib/gluur/server-hung"
+#define LOST "/run/gluur-state-lost"
+#define HUNG 600
+#define RESTART 3
+
+// Only one restart: with the note there is no second one, and without a note there is none at all.
+static int may_restart(void)
+{
+	static const char text[] = "The server did not answer, so the device restarted. This file goes when the server has answered for a while.\n";
+	if (access(LOST, F_OK) == 0)
+		return 0;
+	int fd = open(NOTE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644), folder = open("/var/lib/gluur", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	return fd >= 0 && folder >= 0 && write(fd, text, sizeof text - 1) == sizeof text - 1 && fsync(fd) == 0 && fsync(folder) == 0;
+}
+
+// Ends with RESTART when the server runs but has not answered for `hung` seconds. A process of its own, because it can wait for the card
+// or the server while the guard goes on. In doubt the server counts as good.
+static void watch(long hung)
+{
+	long fine = uptime(), since = 0;
+	int before = 0, told = 0;
+	if (access(NOTE, F_OK) == 0)
+		say("gluur: the device restarted because the server did not answer");
+	for (;; sleep(hung / 10)) {
+		char text[512], address[64], path[64], state = 0;
+		int pid, port;
+		while (waitpid(-1, NULL, WNOHANG) > 0)
+			;
+		if (read_text(SERVER, text, sizeof text) > 0 && sscanf(text, "%d %63s %d", &pid, address, &port) == 3) {
+			snprintf(path, sizeof path, "/proc/%d/stat", pid);
+			char *end = read_text(path, text, sizeof text) > 0 ? strrchr(text, ')') : NULL;
+			state = end != NULL && end[1] == ' ' ? end[2] : 0;
+		}
+		// Somebody stopped it, server-run waits before it starts it again, it is new, or somebody looks at it with a debugger.
+		if (state == 0 || strchr("ZXTt", state) != NULL || pid != before) {
+			before = state != 0 ? pid : 0;
+			fine = uptime();
+			since = 0;
+			continue;
+		}
+		if (answers(address, port)) {
+			fine = uptime();
+			since = since != 0 ? since : fine;
+			told = 0;
+			if (fine - since >= 3 * hung && access(NOTE, F_OK) == 0)
+				unlink(NOTE);
+			continue;
+		}
+		since = 0;
+		if (connections(port) > MANY || installs())
+			fine = uptime();
+		if (uptime() - fine < hung)
+			continue;
+		if (may_restart()) {
+			say("gluur: the server runs but does not answer, so the device restarts");
+			sleep(1);
+			_exit(RESTART);
+		}
+		if (!told)
+			say("gluur: the server runs but does not answer; the device restarted for that already, or cannot make a note of it");
+		told = 1;
+	}
+}
+
+// Runs from the first moment, outside of all services, and is the only program that has the hardware watchdog. It opens it as soon as it is
+// there, and feeds it. With Linux 7 the watchdog runs from the first instruction on, and the kernel feeds it only for 180 seconds if no program
+// opens it. When this program hangs or the kernel does, the device restarts.
+//
+// It restarts the device itself, in order, and by force three minutes later, and then it stops feeding:
+// - On a trial, if neither the server nor the mark says after 15 minutes that this system stays. The boot loader has cleared the mark, so
+//   the other system starts then.
+// - Otherwise, if the server hangs, see watch(). Not if somebody stopped it, and not twice.
+// The same three minutes count when somebody else restarts the device: init makes ENDS first.
 #define STEP 5
 #define TRIAL 900
-#define PATIENCE 120
+#define PATIENCE 180
+#define ENDS "/run/gluur-ends"
 static void guard(void)
 {
 	// Only one works; the next one waits for its end.
@@ -225,7 +404,8 @@ static void guard(void)
 	signal(SIGHUP, SIG_IGN);
 
 	int dog = -1, known = 0, trial = 0;
-	long limit = TRIAL, asked = 0;
+	long limit = TRIAL, hung = HUNG, asked = 0;
+	pid_t watcher = 0;
 	char running[4] = "";
 	for (;;) {
 		if (!known) {
@@ -241,6 +421,8 @@ static void guard(void)
 				trial = word(line, "gluur.start=", value, sizeof value) && strcmp(value, "trial") == 0;
 				if (word(line, "gluur.limit=", value, sizeof value) && atol(value) > 0)
 					limit = atol(value); // for tests
+				if (word(line, "gluur.hung=", value, sizeof value) && atol(value) >= 10)
+					hung = atol(value); // for tests
 			}
 		}
 		if (dog < 0 && (dog = open("/dev/watchdog", O_WRONLY | O_CLOEXEC)) >= 0) {
@@ -251,6 +433,8 @@ static void guard(void)
 			close(dog);
 			dog = -1;
 		}
+		if (asked == 0 && access(ENDS, F_OK) == 0)
+			asked = uptime();
 		if (trial && asked == 0 && access(STAYS, F_OK) == 0)
 			trial = 0;
 		if (trial && asked == 0) {
@@ -262,11 +446,7 @@ static void guard(void)
 			}
 			if (trial && uptime() > limit) {
 				asked = uptime();
-				if (fork() == 0) {
-					signal(SIGTERM, SIG_DFL);
-					execl("/bin/busybox", "logger", "-p", "daemon.crit", "gluur: the server of this system did not say that it runs, back to the one before", (char *)NULL);
-					_exit(1);
-				}
+				say("gluur: the server of this system did not say that it runs, back to the one before");
 				kill(1, SIGTERM); // init: restart in order
 			}
 		}
@@ -278,8 +458,23 @@ static void guard(void)
 			sleep(10);
 			reboot(RB_AUTOBOOT);
 		}
-		while (waitpid(-1, NULL, WNOHANG) > 0)
-			;
+		if (known && !trial && watcher <= 0 && asked == 0 && (watcher = fork()) == 0) {
+			prctl(PR_SET_PDEATHSIG, SIGKILL);
+			// The next guard must get both when this one ends.
+			close(lock);
+			if (dog >= 0)
+				close(dog);
+			watch(hung);
+		}
+		int status;
+		for (pid_t one; (one = waitpid(-1, &status, WNOHANG)) > 0;)
+			if (one == watcher) {
+				watcher = 0;
+				if (WIFEXITED(status) && WEXITSTATUS(status) == RESTART && asked == 0) {
+					asked = uptime();
+					kill(1, SIGTERM);
+				}
+			}
 		sleep(STEP);
 	}
 }
@@ -289,6 +484,8 @@ int main(int argc, char **argv)
 	const char *what = argc > 1 ? argv[1] : "";
 	if (strcmp(what, "guard") == 0 && argc == 2)
 		guard();
+	if (strcmp(what, "answers") == 0 && argc == 4)
+		return answers(argv[2], atoi(argv[3])) ? 0 : connections(atoi(argv[3])) > MANY ? 3 : 1;
 	int marks = strcmp(what, "mark") == 0, links = strcmp(what, "link") == 0 && argc == 5;
 	int fd = open(disk(), (marks && argc == 2 ? O_RDONLY : O_RDWR) | O_CLOEXEC);
 	if (marks && argc == 2) {
@@ -309,7 +506,7 @@ int main(int argc, char **argv)
 			die(disk());
 		link_partition(fd, atoi(argv[2]), strtoul(argv[3], NULL, 10), strtoul(argv[4], NULL, 10));
 	} else {
-		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | link 8|9 START COUNT | guard\n");
+		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | link 8|9 START COUNT | guard | answers ADDRESS PORT\n");
 		return 2;
 	}
 	return 0;
