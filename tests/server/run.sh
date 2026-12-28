@@ -66,7 +66,14 @@ run; sleep 1
 /usr/lib/gluur/data stop > /dev/null; is "/data stays while the server uses it" $? 1
 kill -9 "$(pgrep -f '^[^ ]+ run --')"
 again 3 2 2
+is "the guard sees the new one" "$(cat /run/gluur-server)" "$(pgrep -f '^[^ ]+ run --') 0.0.0.0 443"
 end "killed"
+is "and that there is none" "$(ls /run/gluur-server 2> /dev/null)" ""
+echo 'gluur_listen="[::]:8443"' >> /var/lib/gluur/gluur.conf
+run; sleep 1
+is "another address for the guard" "$(cut -d ' ' -f 2- /run/gluur-server)" ":: 8443"
+end "another address"
+sed -i '$d' /var/lib/gluur/gluur.conf
 echo ends > /mode; run
 again 8 3 4
 end "ends at once"
@@ -101,7 +108,7 @@ unshare -Urnmpf --kill-child sh -c '
 	mount -t proc proc "$1/proc" && ip link add eth0 type veth peer name peer0 && ip link set eth0 up || exit 1
 	exec chroot "$1" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh /test.sh' _ "$r" < /dev/null > "$work/log" 2>&1 || :
 [ -z "${VERBOSE:-}" ] || cat "$work/log"
-if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 49 ]; then
+if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 53 ]; then
 	cat "$work/log"
 	echo "FAIL: server-run and net-guard" >&2
 	exit 1
