@@ -73,7 +73,7 @@ the configuration partition write them:
 Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
-`/usr/lib/gluur/system-changed` applies these files, `authorized_keys` and `time`, see "Clock", and returns 0 if that worked.
+`/usr/lib/gluur/system-changed` applies these files, `authorized_keys`, `time`, `time-dhcp` and `clock`, see "Clock", and the two of "The USB drive", and returns 0 if that worked.
 The server runs it after a change, and once when it starts. It hands the work to
 `system-apply serve`, which `gluur-ssh` and init start, because programs that the
 server starts become children of the server, and `sshd` must outlive it.
@@ -148,6 +148,12 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
 - Without the file, or without a `server` line, it is `pool.ntp.org`. The same goes for a
   file that is not exactly like this, and then the log says so.
 - `ntpd` starts again only if something changed.
+- The time servers that the router gives (DHCP option 42) are used too, unless the file
+  `time-dhcp` in the same folder says `off`; `on` is the same as no file. It is a file of
+  its own, so that an older version still reads `time`. They come after those in
+  `time` and before `pool.ntp.org`, at most four in all. Only numbers of IPv4 addresses
+  are taken, from `/run/gluur-net/ntp`, which `udhcpc.script` writes, or the server when it
+  manages the network. A change there counts within a few seconds.
 - `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.168.1.1"`, goes
   before the servers in the file. `ntp off` goes before both.
 
@@ -159,11 +165,30 @@ replaced as a whole:
 | `state` | `synced`: a server agrees with the clock to a second. `waiting`: no such answer yet, or no server answers any more. `off` |
 | `checked` | when the last such answer came, in seconds since 1970 |
 | `offset` | the difference at that time, in seconds |
-| `server` | the address that answered |
+| `server` | the address that answered, or `browser` |
 
 Lines are left out when there is nothing to say. `ntpd` runs as the user `ntp`, which may
 only set the clock. An `ntpd` that does not start is in the log, but `system-changed` does
 not fail: after an error the server would take root's password away.
+
+The server can also give the time of the browser: a number of seconds since 1970 in
+`/var/lib/gluur/state/system/clock`. The file is deleted, and the clock is set only if no
+time server has set it since the start, and the number is later than the date of this
+version and before 2100. `ntp off` does not matter here.
+
+## The USB drive
+
+With our boot file the whole card can be a USB drive for the computer on the cable, see the
+[page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive).
+The page asks for it with two files in `/var/lib/gluur/state/system`:
+
+| File | Contents |
+|---|---|
+| `usb-drive-minutes` | `0`, `1`, `5`, `15` or `60`: after so long without use the drive closes, `0` for never. It goes into the mark on the card, as `gluur_page_idle` |
+| `usb-drive-now` | `open`: the boot loader is asked for the drive, and the device restarts. Not while an update is written, waits for the next start, or is on trial. A file left over at a start does nothing |
+
+`/run/gluur-usb-drive` says `minutes N`. It is there only if the boot file and the card can
+open the drive. Nothing is erased.
 
 ## Services
 
@@ -210,6 +235,7 @@ its place.
 | keys for SSH, from the page | `/var/lib/gluur/state/system/authorized_keys`; `sshd` reads the list in `/run/gluur-system` |
 | SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
 | time servers | `/var/lib/gluur/state/system/time` |
+| the time after which the USB drive closes | `/var/lib/gluur/state/system/usb-drive-minutes`, and the mark on the card |
 | the time for the next start | the date of `/var/lib/gluur/misc/shutdowntime` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
 | MAC address of `eth0` | `/var/lib/gluur/mac`, for a start in which the number of the chip cannot be read |
@@ -228,6 +254,8 @@ can still read them.** A damaged one is repaired. If that does not work, the
 device starts all the same, with an empty folder in RAM: network and SSH with the
 keys on `/boot` work, but **the page closes the setup, so that no stranger
 becomes administrator.** A new image makes the partition anew.
+
+Only root may look into `/var/lib/gluur/state`; each part of the server gets its own folder in it.
 
 `/boot` is mounted read-only. Only `start_ssh_once` is removed there.
 
