@@ -51,6 +51,46 @@ card mark b yes
 ! card mark c no 2> /dev/null && ! card mark a 2> /dev/null && ! card mark a maybe 2> /dev/null || fail "a wrong mark"
 is "nothing else was written" "$(card mark)" "3 b yes"
 
+# --- an update that did not stay
+tried() { # number, kept, once, more: to both copies, the second with a smaller number
+	python3 -I - "$GLUUR_CARD" "$@" <<'E'
+import struct, sys, zlib
+disk, n, kept, once, more = sys.argv[1:]
+with open(disk, "r+b") as f:
+    for sector, n, once, more in (0x18000, int(n), once, more), (0x18400, int(n) - 1, "yes", ""):
+        data = ("gluur_mark=1\0gluur_n=%#x\0gluur_keep=%s\0gluur_once=%s\0%s" % (n, kept, once, more)).encode().ljust(508, b"\0")
+        f.seek(sector * 512)
+        f.write(struct.pack("<I", zlib.crc32(data)) + data)
+E
+}
+both() { { copy $first; copy $second; } | sha256sum; }
+for kept in a b; do
+	tried 8 $kept no gluur_tried=yes
+	before=$(copy $first | sha256sum)
+	card seen $kept
+	is "tried, $kept" "$(card mark)" "9 $kept no"
+	is "the copy that counted" "$(copy $first | sha256sum)" "$before"
+	! copy $second | grep -q tried || fail "the note is still there"
+	# A power cut while it was written: any part of the new copy
+	head -c 100 /dev/zero | dd of="$GLUUR_CARD" bs=1 seek=$((second * 512 + 20)) conv=notrunc 2> /dev/null
+	is "a cut" "$(card mark)" "8 $kept no"
+	card seen $kept
+	is "after a cut" "$(card mark)" "9 $kept no"
+	before=$(both)
+	card seen $kept
+	is "only once" "$(both)" "$before"
+done
+for case in "a no gluur_tried=no a" "a no x=yes a" "a no gluur_tried=yes b" "a yes gluur_tried=yes a" "a usb gluur_tried=yes a"; do
+	# shellcheck disable=SC2086
+	set -- $case
+	tried 8 "$1" "$2" "$3"
+	before=$(both)
+	card seen "$4"
+	is "nothing to do: $case" "$(both)" "$before"
+done
+! card seen 2> /dev/null && ! card seen c 2> /dev/null || fail "seen: a wrong name"
+echo "ok: gluur-card seen: the note goes once, and the kept system is the same whatever a power cut leaves"
+
 # --- partitions. The image has the tables of 5, 6 and 7.
 cat > "$work/start.py" <<'P'
 import struct, sys

@@ -259,7 +259,7 @@ watch() {
 			;;
 		esac
 		if [ "$state" = synced ] && [ "$before" != synced ]; then
-			say "the clock is right, as $server says"
+			say "the clock is right${server:+, as $server says}"
 			keep synced
 		fi
 	done

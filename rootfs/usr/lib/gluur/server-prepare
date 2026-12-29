@@ -11,6 +11,11 @@ fi
 # Our driver for the crypto engine. Without it the server encrypts in software.
 [ -e "/dev/nk-srtp" ] || insmod "$(module_file nk_srtp)" || echo "nk_srtp not loaded; encrypting in software" >&2
 
+# After an update that did not stay, the boot loader shows that at each start until the mark is written again. Now it was to be seen since the
+# start, and the server says it from here on. No server runs that could write the mark too.
+running=$(sed -n 's/.* gluur\.system=\([ab]\) gluur\.start=kept\( .*\)*$/\1/p' /proc/cmdline)
+[ -z "$running" ] || gluur-card seen "$running" || echo "the mark still says that an update did not stay" >&2
+
 ok=0
 mountpoint -q "/sys/kernel/config" || { echo "configfs is not mounted" >&2; ok=1; }
 [ -s "/usr/share/fw_vcodec/coda980.bin" ] || { echo "no encoder firmware in /usr/share/fw_vcodec" >&2; ok=1; }

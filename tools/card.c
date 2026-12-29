@@ -3,6 +3,7 @@
 //
 //   gluur-card mark                      prints NUMBER KEPT ONCE, such as "7 a no"; status 1 if both copies are damaged
 //   gluur-card mark KEPT ONCE            replaces the older copy, such as "mark b no"
+//   gluur-card seen KEPT                 the kept system runs, and the note that the other one did not stay is not needed any more
 //   gluur-card link NUMBER START COUNT   adds logical partition 8 or 9, in sectors, behind the one before it
 //   gluur-card guard                     see guard() below
 //   gluur-card answers ADDRESS PORT      whether the server there answers over TLS: status 0, or 1 if not, or 3 if it has too many connections
@@ -90,6 +91,7 @@ struct mark {
 	uint32_t n;
 	char kept; // 'a', 'b', or 0 if the copy does not count
 	int once;
+	int tried; // the boot loader started the other system once, and nobody has written the mark since then
 };
 
 static uint32_t crc32(const unsigned char *data, size_t size)
@@ -105,8 +107,8 @@ static uint32_t crc32(const unsigned char *data, size_t size)
 
 static struct mark decode(const unsigned char *block)
 {
-	struct mark m = {0, 0, 0}, none = m;
-	int version = 0;
+	struct mark m = {0, 0, 0, 0}, none = m;
+	int version = 0, nothing = 0;
 	uint32_t sum = block[0] | block[1] << 8 | block[2] << 16 | (uint32_t)block[3] << 24;
 	if (crc32(block + 4, SECTOR - 4) != sum || block[SECTOR - 1] != 0)
 		return none;
@@ -122,15 +124,18 @@ static struct mark decode(const unsigned char *block)
 		else if (name == 10 && strncmp(line, "gluur_keep", name) == 0)
 			m.kept = strcmp(value, "a") == 0 || strcmp(value, "b") == 0 ? *value : 0;
 		else if (name == 10 && strncmp(line, "gluur_once", name) == 0)
-			m.once = strcmp(value, "yes") == 0;
+			m.once = strcmp(value, "yes") == 0, nothing = strcmp(value, "no") == 0;
+		else if (name == 11 && strncmp(line, "gluur_tried", name) == 0)
+			m.tried = strcmp(value, "yes") == 0;
 	}
+	m.tried = m.tried && nothing;
 	return version && m.n > 0 && m.kept != 0 ? m : none;
 }
 
 // The mark that counts, and where the next one goes
 static struct mark read_mark(int fd, uint32_t *older)
 {
-	struct mark m[2] = {{0, 0, 0}, {0, 0, 0}};
+	struct mark m[2] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
 	unsigned char block[SECTOR];
 	for (int i = 0; i < 2; i++)
 		if (read_sector(fd, PLACES[i], block) == 0)
@@ -510,12 +515,19 @@ int main(int argc, char **argv)
 		if (fd < 0)
 			die(disk());
 		write_mark(fd, *argv[2], *argv[3] == 'y');
+	} else if (strcmp(what, "seen") == 0 && argc == 3 && (strcmp(argv[2], "a") == 0 || strcmp(argv[2], "b") == 0)) {
+		if (fd < 0)
+			die(disk());
+		// The same choice as before, whatever a power cut leaves: the copy that counts stays until the new one is complete.
+		struct mark m = read_mark(fd, NULL);
+		if (m.tried && m.kept == *argv[2])
+			write_mark(fd, m.kept, 0);
 	} else if (links && (atoi(argv[2]) == 8 || atoi(argv[2]) == 9) && atoll(argv[3]) > EXTENDED && atoll(argv[4]) > 0 && atoll(argv[3]) + atoll(argv[4]) <= UINT32_MAX) {
 		if (fd < 0)
 			die(disk());
 		link_partition(fd, atoi(argv[2]), strtoul(argv[3], NULL, 10), strtoul(argv[4], NULL, 10));
 	} else {
-		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | link 8|9 START COUNT | guard | answers ADDRESS PORT\n");
+		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | seen a|b | link 8|9 START COUNT | guard | answers ADDRESS PORT\n");
 		return 2;
 	}
 	return 0;

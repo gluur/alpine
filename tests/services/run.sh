@@ -267,6 +267,24 @@ for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 	grep -vE 'gpio(503|505|451)/|export "(503|505|451)|0x0300105C|0x03001054' "$work/a" > "$work/want" || :
 	diff "$work/want" "$work/b" || fail "no-hw-pins: $case"
 done
+# The boot loader shows a picture on the display.
+for case in "|beta" "|pcie" "|alpha" "4-0x2b|" "5-0x3c|" "1-0x3d|"; do
+	for side in a b; do
+		board_root "${case%|*}" "${case#*|}" ""
+		[ -z "${case#*|}" ] || echo ue > "$r/etc/kvm/hdmi_version"
+		line="gluur.system=a gluur.start=kept"
+		[ $side = a ] || line="$line gluur.screen=cube"
+		echo "x $line" > "$r/line"
+		sed -i 's,/proc/cmdline,/line,' "$r/usr/lib/gluur/board"
+		trace /usr/lib/gluur/board start > "$work/$side"
+	done
+	sed 's,\(gpio502/direction "\)out,\1high,' "$work/a" > "$work/want"
+	diff "$work/want" "$work/b" || fail "a picture: $case"
+	case $case in *alpha* | 1-*) ;; *) grep -q 'gpio502/direction "high' "$work/b" || fail "a picture: $case: cleared" ;; esac
+	! grep -q 'gpio502/.*"\(out\|0\)' "$work/b" || fail "a picture: $case: low"
+done
+echo "ok: with a picture of the boot loader, board never pulls the reset line of the display low, and does all else as before"
+
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
 # The image for the NanoKVM Lite has a mark.
@@ -473,6 +491,114 @@ is_address "$mac" "the number is back"
 grep -q '^	need .*gluur-kmod' "$r/etc/init.d/gluur-identity" || fail "gluur-identity does not wait for the modules"
 echo "ok: without the number of the chip eth0 keeps its address, also at the first start of this version"
 
+# --- a new name while the system runs
+state_name=$r/var/lib/gluur/state/system/hostname
+rename_root() {
+	new_root ip hostname
+	mkdir -p "$r/var/lib/gluur/state/system" "$r/sys/class/net/eth0"
+	echo ae:93:16:84:15:9a > "$r/sys/class/net/eth0/address"
+	stub hostname <<-'EOF'
+		if [ $# = 0 ]; then cat /name; else echo "$1" > /name; fi
+	EOF
+	stub ip <<-'EOF'
+		echo "$*" >> /ip
+	EOF
+	printf '#!/bin/sh\necho "$*" >> /mdns\n' > "$r/usr/lib/gluur/mdns"
+	in_root /usr/lib/gluur/identity > "$work/log" 2>&1 || fail "rename: the start: $(cat "$work/log")"
+	rm -f "$r/ip" "$r/mdns"
+	cp "$r/var/lib/gluur/mac" "$work/mac"
+}
+renames() { # name in the file, name in use afterwards, owner or own, what
+	[ "$1" = - ] || printf '%s' "$1" > "$state_name"
+	in_root /usr/lib/gluur/identity name > "$work/log" 2>&1 || fail "rename: $4: $(cat "$work/log")"
+	[ "$(cat "$r/name") $(cat "$r/var/lib/gluur/hostname")" = "$2 $2" ] || fail "rename: $4: $(cat "$r/name" "$r/var/lib/gluur/hostname")"
+	[ "$(grep -c "^127.0.1.1	$2\$" "$r/etc/hosts") $(wc -l < "$r/etc/hosts")" = "1 3" ] || fail "rename: $4: hosts: $(cat "$r/etc/hosts")"
+	[ ! -e "$r/ip" ] && cmp "$r/var/lib/gluur/mac" "$work/mac" || fail "rename: $4: eth0 or its address was touched"
+	[ "$(cat "$r/mdns" 2> /dev/null)" = change ] || fail "rename: $4: mdns $(cat "$r/mdns")"
+	# The chosen name and the default are two files, and neither can be read as the other.
+	if [ "$3" = owner ]; then want=$2; else want=none; fi
+	[ "$(cat "$r/run/gluur-hostname" 2> /dev/null || echo none)" = "$want" ] || fail "rename: $4: the chosen name: $(cat "$r/run/gluur-hostname")"
+	[ "$(cat "$r/run/gluur-hostname-default")" = "default gluur" ] || fail "rename: $4: the default: $(cat "$r/run/gluur-hostname-default")"
+	rm -f "$r/mdns"
+}
+line='
+'
+rename_root
+renames "first$line" first owner "a name"
+renames "Second-2" Second-2 owner "another one"
+renames "Second-2$line" Second-2 owner "the same again"
+renames "$line" "gluur-$hash" own "an empty line"
+renames "kvm-beef$line" kvm-beef owner "four digits at the end"
+rm "$state_name"
+renames - "gluur-$hash" own "no file"
+renames "kept$line" kept owner "before the wrong ones"
+# shellcheck disable=SC2016
+for bad in "a b" -a a- "$(printf '%064d' 0)" ../x "a${line}b" 'a;b' 'a$(b)' "a.b" "$(printf '\303\251')" "$(printf '%0200d' 0)"; do
+	renames "$bad$line" "gluur-$hash" own "a wrong name: $bad"
+done
+rm "$state_name"; echo linked > "$r/other"; ln -s /other "$state_name"
+renames - "gluur-$hash" own "a link"
+rm "$state_name"; mkdir "$state_name"
+renames - "gluur-$hash" own "a folder"
+rmdir "$state_name"
+# A power cut while something was stored
+echo half > "$r/var/lib/gluur/hostname.new"; echo half > "$r/run/gluur-hosts.new"
+renames "whole$line" whole owner "after a power cut"
+# The next start gives the same name and address.
+next() { # name, what
+	rm -rf "$r/ip" "$r/run"; mkdir "$r/run" # as after a restart
+	in_root /usr/lib/gluur/config start > "$work/log" 2>&1 || :
+	in_root /usr/lib/gluur/identity >> "$work/log" 2>&1 || :
+	[ "$(cat "$r/name")" = "$1" ] && grep -q "address $mac\$" "$r/ip" || fail "rename: the next start, $2: $(cat "$r/name" "$r/ip" "$work/log")"
+	rm -f "$r/ip"
+}
+next whole "a name"
+echo > "$state_name"
+next "gluur-$hash" "empty again"
+
+# The number of the chip is missing: digits in a name of the owner are never those of the address.
+uid=$r/sys/class/cvi-base/base_uid
+rename_root
+rm "$uid"
+renames "kvm-beef" kvm-beef owner "without the number"
+next kvm-beef "without the number"
+renames "" "gluur-$hash" own "without the number, from the address"
+renames "gluur-beef" gluur-beef owner "like one of ours"
+rm "$r/var/lib/gluur/mac"
+rm -rf "$r/ip" "$r/run"; mkdir "$r/run"
+in_root /usr/lib/gluur/config start > "$work/log" 2>&1 || :
+in_root /usr/lib/gluur/identity >> "$work/log" 2>&1 || :
+grep -q "address ae:93:16:84:15:9a$" "$r/ip" || fail "rename: the owner's digits became the address: $(cat "$r/ip")"
+
+# "system-apply now" does it last, and a wrong name does not count as its error.
+rename_root
+echo "from-the-page" > "$state_name"
+in_root /usr/lib/gluur/system-apply now > "$work/log" 2>&1 && status=0 || status=$?
+[ "$(cat "$r/name")" = from-the-page ] || fail "rename: system-apply: $(cat "$work/log")"
+echo "a b" > "$state_name"
+in_root /usr/lib/gluur/system-apply now > "$work/log" 2>&1 && again=0 || again=$?
+[ "$again $(cat "$r/name")" = "$status gluur-$hash" ] || fail "rename: system-apply, a wrong name: $again, $status: $(cat "$work/log")"
+# What is announced without a chosen name, also while there is one. "is_hostname" takes no line of that file.
+for case in "||gluur" "my-kvm||my-kvm" "|kvm|kvm-$hash" "my-kvm|kvm|my-kvm" "a b||gluur"; do
+	IFS='|' read -r boot_name boot_prefix want <<-EOF
+		$case
+	EOF
+	rename_root
+	[ -z "$boot_name" ] || echo "$boot_name" > "$r/boot/hostname"
+	[ -z "$boot_prefix" ] || echo "$boot_prefix" > "$r/boot/hostname.prefix"
+	for chosen in chosen ''; do
+		echo "$chosen" > "$state_name"
+		rm -rf "$r/run"; mkdir "$r/run"
+		in_root /usr/lib/gluur/config start > "$work/log" 2>&1 || :
+		in_root /usr/lib/gluur/identity >> "$work/log" 2>&1 || :
+		[ "$(cat "$r/run/gluur-hostname-default")" = "default $want" ] || fail "rename: the default, $case, $chosen: $(cat "$r/run/gluur-hostname-default")"
+		[ "$(cat "$r/run/gluur-hostname" 2> /dev/null)" = "$chosen" ] || fail "rename: chosen, $case: $(cat "$r/run/gluur-hostname")"
+	done
+done
+# shellcheck disable=SC2016
+in_root sh -c '. /usr/lib/gluur/common.sh; ! is_hostname "$(cat /run/gluur-hostname-default)"' || fail "rename: the default counts as a name"
+echo "ok: a new hostname counts at once and at the next start, empty is the one from the chip, a damaged one too; eth0 and its address never change"
+
 # --- the name for mDNS, with a stand-in for avahi that finds "gluur" taken
 new_root hostname
 sed -i 's/^STEP=30 /STEP=1 /' "$r/usr/lib/gluur/mdns"
@@ -534,6 +660,53 @@ grep -qx 'enable-dbus=no' "$r/conf" || fail "mdns: D-Bus"
 sed -i 's/^gluur_listen=.*/gluur_listen=[::]:443/' "$r/etc/conf.d/gluur"
 mdns 1
 grep -qx 'use-ipv6=yes' "$r/conf" || fail "mdns: IPv6"
+# --- a new hostname while it runs
+rm -f "$stored" "$r/taken"
+sed -i 's/^gluur_listen=.*/gluur_listen=0.0.0.0:443/' "$r/etc/conf.d/gluur"
+stub hostname <<-'EOF'
+	cat /name
+EOF
+cat > "$r/change.sh" <<-'EOF'
+	now() { sleep "${2:-1}"; echo "$1: $(cat /run/gluur-name 2> /dev/null || echo none)"; }
+	name() { if [ -z "$1" ]; then rm -f /run/gluur-hostname; else echo "$1" > /run/gluur-hostname; fi; echo "${1:-gluur-1234}" > /name; /usr/lib/gluur/mdns change; }
+	echo gluur-1234 > /name
+	name early; now "the service is off"
+	name ''
+	/usr/lib/gluur/mdns start; now start
+	name one; now one
+	name two; now two
+	before=$(wc -l < /names)
+	name two; now "the same" 0
+	[ "$(wc -l < /names)" = "$before" ] || echo "started again for nothing"
+	name gluur; now "taken" 2
+	name three & name three & wait; now "two at once"
+	name ''; now "the own one"
+	pkill -9 -f 'avahi-daemon -f'; rm -f /avahi; now "killed"
+	name ''; now "after that"
+	/usr/lib/gluur/mdns stop; now stopped
+	name four; now "still off"
+	[ "$(pgrep -f 'avahi-daemon|mdns' | wc -l)" = 0 ] || { echo "left over"; ps; }
+EOF
+: > "$r/taken"
+echo gluur-3 > "$stored"
+in_root_proc sh /change.sh > "$work/b" 2> "$work/log" || :
+cat > "$work/a" <<-'EOF'
+	the service is off: none
+	start: gluur-3.local
+	one: one.local
+	two: two.local
+	the same: two.local
+	taken: gluur-2.local
+	two at once: three.local
+	the own one: gluur-3.local
+	killed: none
+	after that: gluur-3.local
+	stopped: none
+	still off: none
+EOF
+same "mdns: a new hostname: $(cat "$work/log")"
+rm -f "$r/avahi" "$r/run/gluur-hostname"
+echo "ok: mdns: a new hostname is announced at once, also the next free one; nothing happens for the same name or while the service is off"
 # --- the file with the name, for the display
 rm -f "$stored" "$r/taken"
 sed -i 's/^gluur_listen=.*/gluur_listen=0.0.0.0:443/' "$r/etc/conf.d/gluur"
@@ -795,13 +968,22 @@ in_root /usr/lib/gluur/identity > "$work/b" 2>&1 || :
 
 # Values that the program should not have let through
 long=$(printf '%064d' 0)
-for bad in "hostname a b" "hostname -a" "hostname $long" "hostname ../x" "hostname "; do
+for bad in "hostname a b" "hostname -a" "hostname a-" "hostname $long" "hostname ../x"; do
 	conf_root
 	mkdir -p "$out"
 	printf '%s\n' "${bad#* }" > "$out/${bad%% *}"
 	conf "$bad"
 	named ""
 	grep -q "NOT applied" "$work/log" || fail "config: accepted: $bad"
+done
+for text in '' '\n'; do
+	conf_root
+	mkdir -p "$out"
+	# shellcheck disable=SC2059
+	printf "$text" > "$out/hostname"
+	conf "no name"
+	named ""
+	! grep -q "NOT applied" "$work/log" || fail "config: an empty name is no mistake"
 done
 conf_root
 mkdir -p "$out"

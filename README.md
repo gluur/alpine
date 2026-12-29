@@ -284,6 +284,10 @@ The file systems keep a journal, so they are whole after that.
 `gluur-card mark` prints the mark: a number, the kept system, and whether the
 other one starts once.
 
+When a system on trial did not stay, the boot loader notes that in the mark and shows it on the small display. Right before the server starts,
+`gluur-card seen` writes the mark again without the note, with the same system. So the boot loader shows it once, until the server
+draws. A power cut before that only means that it shows it again. As always, only the copy of the mark that does not count is written.
+
 ## Where the server may connect to
 
 The role `look` of the server (user 8107) looks for updates, if the owner turned
@@ -294,7 +298,7 @@ package is needed.
 
 ## Login text
 
-`/etc/motd` is shown after a login over SSH, `/etc/issue` before one on the serial line, where nobody can log in. Both are
+`/etc/motd` is shown after a login over SSH, `/etc/issue` before one on the serial port. Both are
 plain ASCII. `/etc/profile.d/gluur-prompt.sh` makes the prompt: the name of the device in black on yellow, or plain in a terminal without colour.
 
 ## Finding the device
@@ -309,7 +313,20 @@ Two ways, without the display or SSH:
   `gluur-2.local`; the server shows it on the display.
 - **`gluur-1a2b`** in the router's list of devices. The four digits come from the chip's number.
 
-A `hostname` that the owner chose takes the place of both. mDNS does not go
+A `hostname` that the owner chose takes the place of both, from the page or from `gluur.toml`. The server writes it to
+`STATE/system/hostname` and runs `system-changed`; without the file, or with an empty one, the device has its own two names again. This needs no
+restart and does not touch `eth0` or its MAC address:
+
+| File | What it says then |
+|---|---|
+| `/run/gluur-hostname` | The name that the owner chose. Without one, or with one that is not valid, the file is not there |
+| `/run/gluur-hostname-default` | `default NAME`: what is announced without a chosen name. It is `gluur`, or what `hostname` or `hostname.prefix` in the first partition give. The server offers the setting only if this file is there |
+| `/run/gluur-name` | The complete name that is announced. It is gone for some seconds and comes with the new name, or with `NAME-2.local` if another device has that |
+
+The router gets the new name when the device asks for an address the next time from the beginning, at the latest after a restart. A name can have letters,
+digits and `-` inside, 63 at most.
+
+mDNS does not go
 through routers, and some guest networks and older phones do not have it. The IPv6
 address is announced too, also if the server listens only on IPv4: programs that ask for both
 addresses would wait 5 seconds for the missing answer. A connection to it is then refused at once.
@@ -466,7 +483,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
   "Configuration partition".
 - The small display shows the address and the state. A press on the button of the
   device wakes it and goes to the next page. `board` lets the display out of reset
-  and loads its I2C bus, `/dev/i2c-5`. No real display was tried yet.
+  and loads its I2C bus, `/dev/i2c-5`. It was seen working on a NanoKVM Cube and a NanoKVM PCIe.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
   `gluur-screen` 8106, `gluur-look` 8107.
