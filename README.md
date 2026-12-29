@@ -423,7 +423,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
   "Configuration partition".
 - The small display shows the address and the state. A press on the button of the
   device wakes it and goes to the next page. `board` lets the display out of reset
-  and loads its I2C bus, `/dev/i2c-5`. No real display was tried yet.
+  and loads its I2C bus, `/dev/i2c-5`. It was seen working on a NanoKVM Cube and a NanoKVM PCIe.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
   `gluur-screen` 8106, `gluur-look` 8107.
