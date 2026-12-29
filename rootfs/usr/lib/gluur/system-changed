@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
 # The server runs this after a change of "ssh", "root-password",
-# "authorized_keys", "time" or "hostname" in /var/lib/gluur/state/system. It ends within 30
+# "authorized_keys", "time", "hostname" or "factory-reset" in /var/lib/gluur/state/system. It ends within 30
 # seconds, with 0 if what the files say is in force now. For the clock and the name,
 # /run/gluur-time and /run/gluur-name say it. "system-apply serve" does the work.
 . /usr/lib/gluur/common.sh

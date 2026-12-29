@@ -50,6 +50,8 @@ start() {
 	if { there || make; } && show_node "$PART" && repair && mount -t ext4 -o nodev,noatime "$DEV" $DIR; then
 		hide_node "$PART"
 		status=0
+		# Before anything reads a setting, and before the folders are made
+		/usr/lib/gluur/factory-reset start || :
 	else
 		say "NOT USED: nothing that changes is stored, and nobody can log in to the page"
 		mount -t tmpfs -o size=32m,mode=755,nodev gluur-state $DIR

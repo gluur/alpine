@@ -227,6 +227,7 @@ now)
 	# The same here: the server sees in /run/gluur-name what is announced.
 	/usr/lib/gluur/identity name 2>&1 9>&- | while IFS= read -r line; do say "$line"; done
 	set_card 9>&- || status=1
+	/usr/lib/gluur/factory-reset take 9>&- || status=1
 	exit $status
 	;;
 serve)
