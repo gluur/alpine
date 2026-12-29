@@ -31,6 +31,7 @@ The board type is in `/etc/kvm/hw`. "beta" is the Cube and the Lite.
 |---|---|---|---|---|
 | 371 | display reset | out, 1 | | out, 1, then released if not alpha |
 | 502 | display reset | | out, 1 | out, 1 if not alpha |
+| | with `gluur.screen=` on the command line | | high at once | high at once |
 | 504 | power LED | in | in | |
 | **503** | power button | out | out | |
 | **505** | alpha: disk LED; others: reset button | in | out | |

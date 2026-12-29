@@ -84,7 +84,8 @@ load_i2c_gpio() { # bus 5
 
 oled_on() {
 	gpio_export "$1"
-	gpio_dir "$1" out
+	# "out" is low first, which would clear a picture of the boot loader.
+	if [ "$1" = $BETA_OLED_RST ] && grep -q ' gluur.screen=[cp]' /proc/cmdline; then gpio_dir "$1" high; else gpio_dir "$1" out; fi
 	gpio_set "$1" 1
 }
 
