@@ -32,6 +32,8 @@ for link in "var/tmp -> ../tmp" "etc/kvm -> ../var/lib/gluur/board" "etc/hosts -
 done
 [ "$(grep -c '^\./var/lib/gluur/' "$work/list")" = 1 ] || fail "something in /var/lib/gluur"
 
+tar -xzOf "$work/a.tar.gz" ./usr/share/gluur/date | grep -qxE '1[0-9]{9}' || fail "the date of the version"
+
 for role in web:8101 video:8102 input:8103 drive:8104 net:8105 screen:8106 look:8107; do
 	name=gluur-${role%:*} id=${role#*:}
 	tar -xzOf "$work/a.tar.gz" ./etc/passwd | grep -qx "$name:x:$id:$id:[^:]*:/var/empty:/sbin/nologin" || fail "user $name"

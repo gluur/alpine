@@ -143,6 +143,11 @@ version=${GLUUR_VERSION:-$(git -C "$top" describe --tags --match 'v[0-9]*' --dir
 	sed -E -e 's/-([0-9]+)-(g[0-9a-f]+)/+\1.\2/' -e '/\+/!s/\.dirty$/+dirty/')}
 [ -n "$version" ] || version=unknown
 echo "$version" > "$root/usr/share/gluur/alpine-version"
+# When it was made, in seconds since 1970: the clock never starts earlier. It is the date of the commit, so that every build gives the same.
+# SOURCE_DATE_EPOCH says it where there is no Git. The builder of the image puts its own, later date here.
+date=${SOURCE_DATE_EPOCH:-$(git -C "$top" log -1 --format=%ct 2> /dev/null || stat -c %Y "$root/etc/alpine-release")}
+case "$date" in '' | *[!0-9]*) die "not a date: $date" ;; esac
+echo "$date" > "$root/usr/share/gluur/date"
 
 runlevel() { # runlevel, services
 	level=$root/etc/runlevels/$1
@@ -154,7 +159,7 @@ runlevel() { # runlevel, services
 	done
 }
 runlevel sysinit devfs sysfs dmesg gluur-state
-runlevel boot root localmount bootmisc hostname swclock sysctl gluur-seed loopback syslog klogd \
+runlevel boot root localmount bootmisc hostname gluur-clock sysctl gluur-seed loopback syslog klogd \
 	gluur-firewall gluur-fs gluur-bootlog-early gluur-config gluur-kmod gluur-identity gluur-board
 runlevel default gluur-eth gluur-ssh gluur-data gluur gluur-wifi gluur-mdns gluur-time gluur-bootlog
 runlevel shutdown killprocs mount-ro

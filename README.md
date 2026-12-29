@@ -118,8 +118,15 @@ empty. A server that does not know an option needs an empty setting.
 
 ## Clock
 
-The boards have no clock with a battery. `swclock` begins with the time of the last
-shutdown, and BusyBox's `ntpd` sets the right one, however far away it is.
+The boards have no clock with a battery, so the clock goes on from the last time that is known. BusyBox's `ntpd` then sets the right one, however
+far away it is.
+
+- `gluur-clock` starts it with the later of two times: the one stored last, and the date of the installed version in `/usr/share/gluur/date`. So
+  after a power cut and without a network it is at most an hour behind, plus the time without power.
+- The time is stored when a time server has set or confirmed the clock, once an hour (`gluur_clock_every`), and at the end. It is the date
+  of the file `/var/lib/gluur/misc/shutdowntime`; what is in the file does not matter.
+- While a time server confirms the clock, its time is stored as it is, also if it is earlier than the one before. Otherwise only a later one is.
+- If it cannot be stored, the log says so once.
 
 The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and runs
 `system-changed`:
@@ -171,7 +178,7 @@ not fail: after an error the server would take root's password away.
 | default | `gluur-mdns` | `mdns` | S50avahi-daemon |
 | default | `gluur-bootlog` | `bootlog late` | |
 | default | `gluur-time` | `time` | S49ntp |
-| boot | `swclock` | Alpine's | |
+| boot | `gluur-clock` | `time begin`, `time keep` | |
 
 The scripts are in `/usr/lib/gluur`. The server's settings are in
 `/etc/conf.d/gluur`; its log is in RAM, read it with `logread`.
@@ -195,6 +202,7 @@ its place.
 | keys for SSH, from the page | `/var/lib/gluur/state/system/authorized_keys`; `sshd` reads the list in `/run/gluur-system` |
 | SSH on or off, the hash of root's password | `/var/lib/gluur/state/system`; `/etc/shadow` is a link to `/run/gluur-shadow` |
 | time servers | `/var/lib/gluur/state/system/time` |
+| the time for the next start | the date of `/var/lib/gluur/misc/shutdowntime` |
 | hostname | `/var/lib/gluur/hostname`; `/etc/hosts` is a link to `/run/gluur-hosts` |
 | MAC address of `eth0` | `/var/lib/gluur/mac`, for a start in which the number of the chip cannot be read |
 | name in the network | `/var/lib/gluur/mdns-name` |

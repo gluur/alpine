@@ -28,9 +28,9 @@ for name in kmod board identity eth data config state; do
 done
 for d in null zero random urandom; do : > "$r/dev/$d"; done
 # A container cannot set the clock or change to another user.
-for name in swclock gluur-time; do
+for name in gluur-clock gluur-time; do
 	printf '#!/sbin/openrc-run\ndepend() { %s; }\nstart() { return 0; }\n' \
-		"$([ $name = swclock ] && echo provide clock || echo need net)" > "$r/etc/init.d/$name"
+		"$([ $name = gluur-clock ] && echo provide clock || echo need net)" > "$r/etc/init.d/$name"
 done
 sed -i '/^command_user\|^start_stop_daemon_args\|^capabilities/d' "$r/etc/init.d/syslog" "$r/etc/init.d/klogd"
 sed -i 's/^avahi:x:86:86:/avahi:x:0:0:/; s/^avahi:x:86:/avahi:x:0:/' "$r/etc/passwd" "$r/etc/group"

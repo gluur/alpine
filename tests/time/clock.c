@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <sys/timex.h>
 #include <sys/types.h>
+#include <time.h>
 
 int settimeofday(const struct timeval *t, const struct timezone *z)
 {
@@ -14,6 +15,13 @@ int settimeofday(const struct timeval *t, const struct timezone *z)
 		fclose(f);
 	}
 	return 0;
+}
+
+int clock_settime(clockid_t id, const struct timespec *t)
+{
+	(void)id;
+	struct timeval v = {t->tv_sec, 0};
+	return settimeofday(&v, NULL);
 }
 
 int adjtimex(struct timex *t)

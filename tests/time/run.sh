@@ -37,7 +37,7 @@ until_page() { # field, value
 }
 write() { (umask 077 && printf "$@" > "$S/new") && mv -T "$S/new" "$S/time"; }
 
-mkdir -p "$r/stubs" "$r/dev" "$r/run" "$S"
+mkdir -p "$r/stubs" "$r/dev" "$r/run" "$S" "$r/var/lib/gluur/misc"
 for d in null zero random urandom; do : > "$r/dev/$d"; mount --bind "/dev/$d" "$r/dev/$d"; done
 mount -t proc proc /proc
 mount -t proc proc "$r/proc"
@@ -53,6 +53,10 @@ for server in "127.0.0.1 0.2" "127.0.0.5 -0.3" "127.0.0.6 5000000"; do
 done
 sleep 0.5
 
+CLOCK=$r/var/lib/gluur/misc/shutdowntime
+stored() { stat -c %Y "$CLOCK"; }
+is_now() { [ $(($(date +%s) - $(stored))) -le "${1:-3}" ] && [ $(($(date +%s) - $(stored))) -ge 0 ] || fail "$step: stored: $(stored), not $(date +%s)"; }
+
 step="without a file"
 apply || fail "$step: $(cat "$work/said")"
 sleep 3 # it has said something, and nobody reads that yet
@@ -66,6 +70,8 @@ case "$(page offset)" in 0.[12]*) ;; *) fail "$step: $(cat "$PAGE")" ;; esac
 [ $(($(date +%s) - $(page checked))) -le 3 ] || fail "$step: $(cat "$PAGE")"
 [ "$(stat -c %a "$PAGE")" = 644 ] || fail "$step: mode"
 [ ! -e "$r/set" ] || fail "$step: a small difference sets the clock"
+sleep 0.3
+is_now
 echo "ok: without a file: pool.ntp.org, and the page gets state, time of the answer, difference and address"
 
 step="nothing changed"
@@ -103,6 +109,12 @@ until_page state synced
 [ $(($(tail -n 1 "$r/set") - $(date +%s) - 5000000)) -ge -5 ] && [ -n "$(page checked)" ] || fail "$step: $(cat "$r/set" "$PAGE")"
 sleep 1
 grep -q "setting time to .*offset +\(5000000\|4999999\)[.]" "$r/log" || fail "$step: not in the log: $(tail -n 5 "$r/log")"
+touch -d @1000 "$CLOCK"
+write 'ntp on\nserver 127.0.0.5\n'
+apply
+until_page server 127.0.0.5
+sleep 0.3
+is_now
 echo "ok: no server answers: waiting; a clock that is far away is set at once"
 
 step="off"
@@ -207,3 +219,95 @@ until_page server 127.0.0.1
 in_root /usr/lib/gluur/time stop
 ! pgrep -x ntpd > /dev/null || fail "$step: stop"
 echo "ok: system-changed applies it in time; if ntpd does not start, the log says so, and the next change tries again"
+
+# The time for the next start
+step="stored each time"
+again() { # kills "watch" and starts it with a short interval
+	pkill -f "time watch" || :
+	in_root /usr/lib/gluur/time watch &
+	sleep 0.5
+}
+echo 'gluur_clock_every=2' > "$r/var/lib/gluur/gluur.conf"
+FAR=$(($(date +%s) + 9000000))
+write 'ntp on\nserver 127.0.0.5\n'
+apply
+again
+until_page state synced
+touch -d @$FAR "$CLOCK"; sleep 3.5; is_now
+touch -d @1000 "$CLOCK"; sleep 3.5; is_now
+touch -d @1000 "$CLOCK"; sleep 3.5; is_now
+write 'ntp off\n'
+apply
+until_page state off
+touch -d @$FAR "$CLOCK"; sleep 3.5
+[ "$(stored)" = $FAR ] || fail "$step: off, and an earlier time was stored"
+touch -d @1000 "$CLOCK"; sleep 3.5; is_now
+write 'ntp on\nserver 127.0.0.9\n'
+apply
+until_page state waiting
+touch -d @$FAR "$CLOCK"; sleep 3.5
+[ "$(stored)" = $FAR ] || fail "$step: no answer, and an earlier time was stored"
+for how in missing link folder; do
+	rm -rf "$CLOCK"
+	case $how in link) echo x > "$r/elsewhere"; touch -d @1000 "$r/elsewhere"; ln -s /elsewhere "$CLOCK" ;; folder) mkdir "$CLOCK"; touch -d @1000 "$CLOCK" ;; esac
+	sleep 3.5
+	is_now
+	[ -f "$CLOCK" ] && [ ! -L "$CLOCK" ] || fail "$step: $how"
+done
+[ "$(stat -c %Y "$r/elsewhere")" = 1000 ] || fail "$step: through the link"
+echo "ok: the time is stored each time; an earlier one only while a server confirms the clock"
+
+step="cannot be stored"
+touch -d @1000 "$CLOCK"
+mount --bind "$r/var/lib/gluur/misc" "$r/var/lib/gluur/misc"
+mount -o remount,bind,ro "$r/var/lib/gluur/misc"
+: > "$r/log"
+sleep 7
+[ "$(grep -c "the time cannot be stored" "$r/log")" = 1 ] && [ "$(stored)" = 1000 ] || fail "$step: $(cat "$r/log")"
+write 'ntp on\nserver 127.0.0.5\n'
+apply
+until_page state synced
+umount "$r/var/lib/gluur/misc"
+sleep 3.5
+is_now
+echo "ok: if it cannot be stored, the log says so once, everything goes on, and later it is stored again"
+
+step="at the end"
+pkill -f "time watch"
+touch -d @$FAR "$CLOCK"
+in_root /usr/lib/gluur/time keep
+is_now
+write 'ntp off\n'
+apply
+touch -d @$FAR "$CLOCK"
+in_root /usr/lib/gluur/time keep
+[ "$(stored)" = $FAR ] || fail "$step: off, and an earlier time was stored"
+rm "$PAGE"
+touch -d @1000 "$CLOCK"
+in_root /usr/lib/gluur/time keep
+is_now
+
+step="the start of the clock"
+begins() { # seconds
+	rm -f "$r/set"
+	in_root /usr/lib/gluur/time begin > "$work/said" 2>&1 || fail "$step: $(cat "$work/said")"
+	[ "$(cat "$r/set")" = "$1" ] || fail "$step: $(cat "$r/set") and not $1"
+}
+D=$r/usr/share/gluur/date
+grep -qxE '[0-9]{10}' "$D" || fail "$step: no date of the version"
+echo 1700000000 > "$D"
+touch -d @1700000005 "$CLOCK"; begins 1700000005
+: > "$CLOCK"; touch -d @1700000005 "$CLOCK"; begins 1700000005
+head -c 5000 /dev/urandom > "$CLOCK"; touch -d @1700000005 "$CLOCK"; begins 1700000005
+touch -d @1699999999 "$CLOCK"; begins 1700000000
+grep -q "date of this version" "$work/said" || fail "$step: not in the log"
+touch -d @0 "$CLOCK"; begins 1700000000
+touch -d @-5000 "$CLOCK"; begins 1700000000
+touch -d @4000000000 "$CLOCK"; begins 4000000000
+rm "$CLOCK"; begins 1700000000
+mkdir "$CLOCK"; begins 1700000000; rmdir "$CLOCK"
+ln -s nowhere "$CLOCK"; begins 1700000000; rm "$CLOCK"
+touch -d @1650000000 "$CLOCK"
+for text in "" "x" "-5" "1700000000000000"; do echo "$text" > "$D"; begins 1650000000; done
+rm "$D"; begins 1650000000
+echo "ok: the clock starts with the later of the stored time and the date of the version, whatever is wrong with one of them"

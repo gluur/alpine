@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: BSD-3-Clause
+description="The clock goes on from the time that was stored last"
+
+depend() {
+	provide clock
+}
+
+start() {
+	ebegin "Setting the clock to the time stored last"
+	/usr/lib/gluur/time begin
+	eend $?
+	return 0
+}
+
+stop() {
+	ebegin "Storing the time"
+	/usr/lib/gluur/time keep
+	eend $?
+	return 0
+}

@@ -5,7 +5,10 @@
 #
 #   time start   ntpd as it should be. If nothing changed, it goes on
 #   time stop
-#   time watch   reads what ntpd says, and writes /run/gluur-time for the page
+#   time watch   reads what ntpd says, and writes /run/gluur-time for the page. Stores the time
+#                once an hour, and when the clock was set
+#   time begin   sets the clock to the time stored last, or to the date of this version if that is later
+#   time keep    stores the time, at the end
 #
 # ntpd runs as the user ntp and may only set the clock. It writes into a pipe, and
 # "watch" is the one that writes the file for the page. Only "start" does that too, once.
@@ -14,7 +17,7 @@ umask 022
 LC_ALL=C # so that lengths are in bytes
 export LC_ALL
 gluur_state=/var/lib/gluur/state
-NTPD_OPTS=
+NTPD_OPTS='' gluur_clock_every=3600
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
 FILE=$gluur_state/system/time
@@ -24,6 +27,8 @@ SAYS=$DIR/says # the pipe
 NTPD_PID=$DIR/pid
 USED=$DIR/used # how ntpd was started
 PAGE=/run/gluur-time
+CLOCK=/var/lib/gluur/misc/shutdowntime # its date is the time; the name is that of older versions
+BUILT=/usr/share/gluur/date
 
 say() {
 	echo "time: $*"
@@ -145,6 +150,39 @@ start() {
 	fi
 }
 
+is_time() { case "$1" in '' | *[!0-9]* | ????????????*) return 1 ;; esac; }
+
+# Sets $saved, to 0 if there is nothing.
+saved_time() {
+	saved=0
+	[ -f $CLOCK ] && [ ! -L $CLOCK ] && saved=$(stat -c %Y $CLOCK) && is_time "$saved" || saved=0
+}
+
+begin() {
+	read -r built 2> /dev/null < $BUILT && is_time "$built" || built=0
+	saved_time
+	if [ "$saved" -gt "$built" ] && date -s "@$saved" > /dev/null; then return 0; fi
+	say "the clock starts with the date of this version"
+	date -s "@$built" > /dev/null
+}
+
+# Only the date of the file changes, so a power cut leaves the old or the new one. A clock that no
+# server confirms is stored only if it is later: it may have started too early.
+keep() { # state
+	saved_time
+	[ "$1" = synced ] || [ "$(date +%s)" -gt "$saved" ] || return 0
+	if { { [ -f $CLOCK ] && [ ! -L $CLOCK ]; } || rm -rf $CLOCK; } && touch $CLOCK; then
+		failed=
+		return 0
+	fi 2> /dev/null
+	[ -n "$failed" ] || say "the time cannot be stored for the next start"
+	failed=yes
+	return 1
+}
+failed=
+
+up() { read -r up _ < /proc/uptime && up=${up%%.*}; } # the clock may jump, this does not
+
 page() {
 	{
 		echo "state $state"
@@ -173,8 +211,19 @@ watch() {
 		esac
 	done 2> /dev/null < $PAGE
 	[ -e $PAGE ] || page
-	# shellcheck disable=SC3045 # BusyBox has it; a line without end would fill the memory
-	while IFS= read -r -n 400 line <&8; do
+	is_time "$gluur_clock_every" && [ "$gluur_clock_every" -gt 0 ] || gluur_clock_every=3600
+	up
+	next=$((up + gluur_clock_every))
+	while :; do
+		# shellcheck disable=SC3045 # BusyBox has it; a line without end would fill the memory
+		if [ "$up" -ge $next ] || ! IFS= read -r -t $((next - up)) -n 400 line <&8; then
+			up
+			[ "$up" -ge $next ] || break # not because of the time
+			keep "$state"
+			next=$((up + gluur_clock_every))
+			continue
+		fi
+		up
 		before=$state
 		case "$line" in
 		"gluur: off" | "gluur: waiting")
@@ -200,6 +249,7 @@ watch() {
 			state=synced checked=$(date +%s) offset=''
 			page
 			say "${line#ntpd: }"
+			keep synced
 			;;
 		unsync)
 			[ "$state" = synced ] || continue
@@ -208,7 +258,10 @@ watch() {
 			say "no time server answers"
 			;;
 		esac
-		[ "$state" != synced ] || [ "$before" = synced ] || say "the clock is right, as $server says"
+		if [ "$state" = synced ] && [ "$before" != synced ]; then
+			say "the clock is right, as $server says"
+			keep synced
+		fi
 	done
 }
 
@@ -219,8 +272,10 @@ stop)
 	rm -f $USED
 	;;
 watch) watch ;;
+begin) begin ;;
+keep) keep "$(sed -n 's/^state //p' $PAGE 2> /dev/null)" ;;
 *)
-	echo "usage: $0 start|stop|watch" >&2
+	echo "usage: $0 start|stop|watch|begin|keep" >&2
 	exit 2
 	;;
 esac
