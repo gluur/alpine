@@ -356,3 +356,33 @@ mkdir "$WORK/base"
 RESET_OWNER=$(id -u) PATH=$R/bin:$PATH busybox sh "$R/lib/state" start > "$WORK/log" 2>&1 || fail "state, a new card"
 [ "$after" = "$(folders)" ] || fail "other folders than on a new card: $after"
 echo "ok: \"state\" does the reset first, and then makes the folders as on a new card"
+
+# --- the images, in "data": in the device and on a card of ours. Here p1 is the only partition of that card.
+images() { # label
+	new_machine "$KEPT" "7 a no"
+	mkdir -p "$R/sys/class/block/mmcblk0p9" "$R/sys/class/block/mmcblk0/device" "$R/sys/class/block/mmcblk1/device" "$R/sys/class/block/mmcblk1p1"
+	echo MMC > "$R/sys/class/block/mmcblk0/device/type"
+	echo SD > "$R/sys/class/block/mmcblk1/device/type"
+	echo 2048 > "$R/sys/class/block/mmcblk1p1/start"
+	for p in p9 p1; do
+		mkdir -p "$WORK/$p/images/folder" "$WORK/$p/images-of-mine"
+		for f in images/a.iso images/.part images/folder/b.iso images-of-mine/c.iso other; do echo x > "$WORK/$p/$f"; done
+	done
+	stub dumpe2fs "echo 'Filesystem volume name:   $1'"
+	stub e2fsck "exit 0"
+}
+erase_images() { PATH=$R/bin:$PATH busybox sh "$R/lib/data" erase-images > "$WORK/log" 2>&1; }
+what="images"
+images GLUUR-DATA
+erase_images || fail "$what"
+for p in p9 p1; do
+	[ -d "$WORK/$p/images" ] && [ -z "$(ls -A "$WORK/$p/images")" ] && [ -e "$WORK/$p/other" ] && [ -e "$WORK/$p/images-of-mine/c.iso" ] || fail "$what: $p: $(find "$WORK/$p")"
+done
+for label in HOLIDAY GLUUR-DATA; do
+	images $label
+	if [ $label = GLUUR-DATA ]; then for p in p9 p1; do mv "$WORK/$p/images" "$WORK/$p/real" && ln -s real "$WORK/$p/images"; done; fi
+	before=$(find "$WORK/p9" "$WORK/p1" | sort)
+	erase_images || [ $label = HOLIDAY ] || fail "$what: a link"
+	[ "$(find "$WORK/p9" "$WORK/p1" | sort)" = "$before" ] || fail "$what: something is erased with $label"
+done
+echo "ok: only what is in the folder \"images\" is erased, in the device and on a card of ours; not in another file system, and not behind a link"
