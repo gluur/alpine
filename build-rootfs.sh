@@ -16,14 +16,19 @@
 # Needs Linux, curl, GNU tar, and apk.static (APK=...). build.sh must have run.
 # No root rights are needed and no program of the new system is run.
 #
-# packages.lock pins every package. Alpine keeps only the newest build of each
+# packages.lock, or packages.armv7.lock, pins every package. Alpine keeps only the newest build of each
 # package, so a pinned version can disappear; UPDATE_LOCK=1 takes the current
 # versions and writes the file again.
 set -eu
 umask 022
 
 top=$(cd "$(dirname "$0")" && pwd)
-ARCH=${ARCH:-riscv64} # x86_64 only for tests
+ARCH=${ARCH:-riscv64} # or armv7, for boards with the RV1106; x86_64 only for tests
+case "$ARCH" in
+riscv64) lock=$top/packages.lock tools=$top/out sum=a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72 ;;
+armv7) lock=$top/packages.armv7.lock tools=$top/out/armv7 sum=8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469 ;;
+*) lock='' tools=$top/out sum='' ;;
+esac
 MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 VERSION=3.25.1
 APK=${APK:-apk.static}
@@ -49,8 +54,8 @@ mkdir -p "$cache"
 minirootfs=alpine-minirootfs-$VERSION-$ARCH.tar.gz
 [ -s "$cache/$minirootfs" ] ||
 	curl -fsS -o "$cache/$minirootfs" "$MIRROR/v${VERSION%.*}/releases/$ARCH/$minirootfs"
-if [ "$ARCH" = riscv64 ]; then
-	echo "a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72  $cache/$minirootfs" |
+if [ -n "$sum" ]; then
+	echo "$sum  $cache/$minirootfs" |
 		sha256sum -c - > /dev/null || die "wrong checksum: $cache/$minirootfs"
 fi
 
@@ -63,8 +68,8 @@ tar -xzf "$cache/$minirootfs" -C "$root" --no-same-owner
 # Package scripts are not run: they are programs of the other architecture.
 # What they would have done and we need is done below.
 world=$(cat "$top/packages.txt")
-if [ "$ARCH" = riscv64 ] && [ -z "${UPDATE_LOCK:-}" ]; then
-	wanted=$(cat "$top/packages.lock")
+if [ -n "$lock" ] && [ -z "${UPDATE_LOCK:-}" ]; then
+	wanted=$(cat "$lock")
 else
 	wanted=$world
 fi
@@ -73,11 +78,11 @@ fi
 	--repository "$MIRROR/v${VERSION%.*}/main" --repository "$MIRROR/v${VERSION%.*}/community" \
 	--repositories-file /dev/null $wanted
 "$APK" list --root "$root" --installed --manifest 2> /dev/null | sort | sed 's/ /=/' > "$work/lock"
-if [ "$ARCH" = riscv64 ]; then
+if [ -n "$lock" ]; then
 	if [ -n "${UPDATE_LOCK:-}" ]; then
-		cp "$work/lock" "$top/packages.lock"
+		cp "$work/lock" "$lock"
 	else
-		diff "$top/packages.lock" "$work/lock" || die "installed packages differ from packages.lock"
+		diff "$lock" "$work/lock" || die "installed packages differ from ${lock##*/}"
 	fi
 fi
 # By name, as "apk add" would write it. The device cannot install packages.
@@ -123,9 +128,9 @@ ln -sf /run/gluur-net/resolv.conf "$root/etc/resolv.conf"
 
 mkdir -p "$root/boot" "$root/data" "$root/mnt/system/ko" "$root/lib/modules" \
 	"$root/usr/share/fw_vcodec" "$root/usr/share/gluur" "$root/lib/firmware" "$root/var/lib/gluur"
-install -m 755 "$top/out/devmem" "$root/sbin/devmem"
-install -m 755 "$top/out/card" "$root/sbin/gluur-card"
-install -m 755 "$top/out/firewall" "$root/sbin/gluur-firewall"
+install -m 755 "$tools/devmem" "$root/sbin/devmem"
+install -m 755 "$tools/card" "$root/sbin/gluur-card"
+install -m 755 "$tools/firewall" "$root/sbin/gluur-firewall"
 
 # The system is read-only. What changes is in RAM, or on the partition that is
 # mounted on /var/lib/gluur.

@@ -5,6 +5,10 @@
 # them. Two findings are kept in /etc/kvm, a link to the state partition: hw (alpha, beta or pcie) and
 # hdmi_version.
 . /usr/lib/gluur/common.sh
+if is_rv1106; then
+	echo "board: $(marked_board), nothing to set up"
+	exit 0
+fi
 GPIO=/sys/class/gpio
 CONF=/etc/kvm
 

@@ -2,9 +2,19 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The data partition: the rest of the card behind partition 8, ext4, on /data.
 #
-# data start   make it if there is none, check it and mount it
-# data stop    unmount it
-# data erase   make it anew. EVERYTHING ON IT IS LOST.
+# data start          make it if there is none, check it and mount it
+# data stop           unmount it
+# data erase          make it anew. EVERYTHING ON IT IS LOST.
+# data erase-card ID [restart]
+#                     make the card of a board with eMMC ready for /data, from the
+#                     next start on. EVERYTHING ON THE CARD IS LOST.
+# data restart        restart the device, so that it looks for its card again
+# data watch          keeps $SAYS as it is, when such a card comes or goes
+#
+# A board with eMMC has the system there. If it also has a card with our file
+# system, /data is on that card, and the images in the eMMC stay there unseen.
+# Any other card is not touched, and not even mounted, until an administrator
+# says so in the page: see "system-apply".
 #
 # The power may go at any moment. So the file system comes first, and then the
 # entry in the partition table, which is one sector. A partition 9 that exists is
@@ -14,14 +24,17 @@
 # file system of ours in that place that was mounted before is kept.
 #
 # Nothing here is needed for the start of the system.
+# start_card changes PART and DEV only for itself, and DISK comes from the file.
+# shellcheck disable=SC2030,SC2031,SC2153
 . /usr/lib/gluur/common.sh
-DISK=mmcblk0
 PART=${DISK}p9
 DEV=/dev/$PART
 LABEL=GLUUR-DATA
 START=3313664      # sectors: 1618 MiB, behind partition 8
 LEAST=524288       # 256 MB
 MOST=4294967295    # what the partition table can say
+CARD_START=2048    # sectors: 1 MiB, on a card for /data only
+SAYS=/run/gluur-data # for the page: what is where
 export LC_ALL=C
 
 say() {
@@ -36,7 +49,7 @@ add_partition() {
 		say "not made: partition 8 is missing"
 		return 1
 	fi
-	end=$(sectors $DISK size)
+	end=$(sectors "$DISK" size)
 	[ "$end" -le $MOST ] || end=$MOST
 	count=$(((end - START) / 2048 * 2048))
 	if [ $count -lt $LEAST ]; then
@@ -48,14 +61,14 @@ add_partition() {
 		say "kept the data that was on this card"
 	else
 		say "formatting"
-		new_file_system $START $count $LABEL -m 0 -i 1048576 -J size=32 || return 1
+		new_file_system "$DISK" $START $count $LABEL -m 0 -i 1048576 -J size=32 || return 1
 	fi
 	gluur-card link 9 $START $count
 }
 
 # A file system of ours that was mounted before, and fits.
 used() { # sectors
-	place=$(losetup -f) && losetup -r -o $((START * 512)) "$place" /dev/$DISK || return 1
+	place=$(losetup -f) && losetup -r -o $((START * 512)) "$place" "/dev/$DISK" || return 1
 	dumpe2fs -h "$place" 2> /dev/null | awk -F ': *' -v label="$LABEL" -v room="$1" '
 		$1 == "Filesystem volume name" { name = $2 }
 		$1 == "Last mount time" { mounted = $2 }
@@ -76,15 +89,166 @@ check() {
 	[ $? -le 1 ] # 0: no errors, 1: errors corrected
 }
 
-start() {
-	! mountpoint -q /data || return 0
-	there || add_partition || return 1
-	show_node $PART
-	if ! check || ! mount -t ext4 -o nosuid,nodev,noexec,noatime "$DEV" /data; then
-		say "NOT USED: partition 9 is damaged or has another file system. Nothing was formatted. See 'Data partition' in the README"
+# --- a card in a board with eMMC
+
+# Says which card it is, so that nothing meant for one card reaches another.
+card_id() { tr -dc 0-9a-f < "/sys/class/block/$1/device/cid" 2> /dev/null; }
+
+# The number of the kernel is another one each time a card is put in, also for the
+# same card. What was mounted before is of no use after that.
+card_now() { echo "$(card_id "$1") $(cat "/sys/class/block/$1/diskseq" 2> /dev/null)"; }
+
+# Only our file system on it, as "erase-card" makes it. The card of a NanoKVM
+# also has a partition GLUUR-DATA, but beside a whole system with its users.
+card_is_ours() { # disk
+	[ -e "/sys/class/block/${1}p1" ] || return 1
+	for part in /sys/class/block/"$1"p*; do
+		[ "${part##*/}" = "${1}p1" ] || return 1
+	done
+	[ "$(sectors "${1}p1" start)" = $CARD_START ] || return 1
+	show_node "${1}p1"
+	[ "$(dumpe2fs -h "/dev/${1}p1" 2> /dev/null | sed -n 's/^Filesystem volume name: *//p')" = $LABEL ]
+}
+
+# What is on the card, for somebody who has to decide whether it can go. Only
+# plain letters: names on a card are the words of somebody else.
+card_contents() { # disk
+	for part in "$1" "$1"p1 "$1"p2 "$1"p3 "$1"p4; do
+		[ -e "/sys/class/block/$part" ] || continue
+		show_node "$part"
+		blkid "/dev/$part" 2> /dev/null
+	done | sed -n -e 's/.* LABEL="\([^"]*\)".* TYPE="\([^"]*\)".*/\2 \1/p' -e t -e 's/.* TYPE="\([^"]*\)".*/\1/p' |
+		tr '\n' ',' | tr -dc 'A-Za-z0-9 ,._-' | cut -c 1-100 | sed 's/,$//'
+}
+
+# Images in the eMMC that nobody sees while /data is on the card
+unseen() {
+	number=0 look=/run/gluur-inner
+	if there && show_node "$PART" && mkdir -p $look && mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$DEV" $look 2> /dev/null; then
+		number=$(find $look/images -type f 2> /dev/null | wc -l)
+		umount $look
+	fi
+	hide_node "$PART"
+	echo "$number"
+}
+
+# The card with our file system that could not be used
+is_damaged() { [ "$(card_id "$1")" = "$(cat $SAYS.damaged 2> /dev/null)" ]; }
+
+# "on" is where /data is: card, device or nothing. "card" is what is in the
+# slot: none, used, ready (at the next start), damaged (ours, but it cannot be
+# used), other, gone (it was in use, and was taken out), or what "erase-card" does: erasing, failed.
+report() { # the word for the card, if it is known
+	on=nothing card=none disk=$(extra_card) || disk=
+	used=$(sed -n 's,^/dev/\(mmcblk[0-9]\)p[0-9]* /data .*,\1,p' /proc/mounts)
+	case "$used" in
+	'') ;;
+	"$DISK") on=device ;;
+	*) on=card ;;
+	esac
+	if [ $on = card ] && { [ "$disk" != "$used" ] || [ "$(card_now "$disk")" != "$(cat $SAYS.used 2> /dev/null)" ]; }; then
+		card=gone
+	elif [ -z "$disk" ]; then
+		card=none
+	elif [ -n "${1:-}" ]; then
+		card=$1
+	elif [ $on = card ]; then
+		card=used
+	elif is_damaged "$disk"; then
+		card=damaged
+	elif card_is_ours "$disk"; then
+		card=ready
+	else
+		card=other
+	fi
+	{
+		echo "on=$on"
+		echo "card=$card"
+		[ -z "$disk" ] || echo "id=$(card_id "$disk")"
+		[ -z "$disk" ] || echo "size=$(($(sectors "$disk" size) / 2048))"
+		[ "$card" != other ] || echo "contents=$(card_contents "$disk")"
+		[ $on != card ] || echo "unseen=$(cat $SAYS.unseen 2> /dev/null || echo 0)"
+	} > $SAYS.new && mv $SAYS.new $SAYS
+}
+
+# The file system first, and the partition table, one sector, last. If the power
+# goes in between, the card is empty and the page offers to erase it again.
+erase_card() { # id
+	disk=$(extra_card) && [ -n "$1" ] && [ "$(card_id "$disk")" = "$1" ] || { say "not erased: this card is not there"; return 1; }
+	! grep -q "^/dev/$disk" /proc/mounts || { say "not erased: the card is in use"; return 1; }
+	size=$(sectors "$disk" size)
+	[ "$size" -le $MOST ] || size=$MOST
+	count=$(((size - CARD_START) / 2048 * 2048))
+	[ $count -ge $LEAST ] || { say "not erased: the card is too small"; return 1; }
+	say "erasing the card, $((count / 2048)) MB"
+	report erasing
+	rm -f $SAYS.damaged
+	if dd if=/dev/zero of="/dev/$disk" bs=1M count=1 conv=fsync 2> /dev/null &&
+		new_file_system "$disk" $CARD_START $count $LABEL -m 0 -i 1048576 -J size=32 &&
+		parted -s "/dev/$disk" mklabel msdos mkpart primary ext4 ${CARD_START}s $((CARD_START + count - 1))s; then
+		sync
+		say "the card is ready, for /data from the next start on"
+		report
+	else
+		say "the card could not be erased"
+		report failed
 		return 1
 	fi
-	hide_node $PART
+}
+
+# After a moment, so that the page still gets its answer.
+restart() {
+	say "the device restarts, for the card"
+	sleep 2
+	reboot
+}
+
+start_card() {
+	disk=$(extra_card) && card_is_ours "$disk" || return 1
+	card_now "$disk" > $SAYS.used
+	(PART=${disk}p1 DEV=/dev/${disk}p1 && start_partition) || { card_id "$disk" > $SAYS.damaged; return 1; }
+	unseen > $SAYS.unseen
+}
+
+# Every few seconds, only on a board with eMMC. An event of the kernel would
+# need one more program that runs all the time.
+watch() {
+	before=unknown
+	while :; do
+		now=$(extra_card) && now=$(card_now "$now")
+		if [ "$now" != "$before" ]; then
+			[ "$before" = unknown ] || say "the card: ${now:-none}"
+			# Its partitions come a moment later.
+			sleep 1
+			report
+			before=$now
+		fi
+		sleep 5
+	done
+}
+
+start() {
+	! mountpoint -q /data || return 0
+	if ! start_card; then
+		{ there || add_partition; } && start_partition
+		status=$?
+	else
+		status=0
+	fi
+	if [ "$(disk_kind "$DISK")" = MMC ]; then
+		report
+		start-stop-daemon --start --background --make-pidfile --pidfile /run/gluur-data-watch.pid --exec "$0" -- watch
+	fi
+	return $status
+}
+
+start_partition() {
+	show_node "$PART"
+	if ! check || ! mount -t ext4 -o nosuid,nodev,noexec,noatime "$DEV" /data; then
+		say "NOT USED: partition ${PART#*p} of ${PART%p*} is damaged or has another file system. Nothing was formatted. See 'Data partition' in the README"
+		return 1
+	fi
+	hide_node "$PART"
 	say "$(df -m /data | awk 'NR == 2 {print $4 " MB free of " $2}')"
 }
 
@@ -94,8 +258,9 @@ stop() {
 		say "the server uses it. First: rc-service gluur stop"
 		return 1
 	fi
+	kill_pidfile /run/gluur-data-watch.pid
 	! mountpoint -q /data || umount /data || return 1
-	! there || show_node $PART
+	! there || show_node "$PART"
 }
 
 case "${1:-}" in
@@ -105,12 +270,15 @@ erase)
 	stop || exit 1
 	if there; then
 		say "formatting"
-		new_file_system $START "$(sectors $PART size)" $LABEL -m 0 -i 1048576 -J size=32 || exit 1
+		new_file_system "$DISK" $START "$(sectors "$PART" size)" $LABEL -m 0 -i 1048576 -J size=32 || exit 1
 	fi
 	start
 	;;
+erase-card) erase_card "${2:-}" && { [ "${3:-}" != restart ] || restart; } ;;
+restart) restart ;;
+watch) watch ;;
 *)
-	echo "usage: $0 start|stop|erase" >&2
+	echo "usage: $0 start|stop|erase|erase-card ID [restart]|restart|watch" >&2
 	exit 2
 	;;
 esac

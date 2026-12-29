@@ -7,11 +7,26 @@
 # number. Upstream derives the MAC address from the same digits. Empty if the
 # number cannot be read: it comes from the module soph_base.
 uid_hash() {
+	if is_rv1106; then
+		number=$(/usr/lib/gluur/rv1106 number)
+		[ -z "$number" ] || echo "gluur $number" | sha512sum | cut -c 1-10
+		return 0
+	fi
 	grep -q '[1-9a-f]' "/sys/class/cvi-base/base_uid" 2> /dev/null || return 0
 	sha512sum "/sys/class/cvi-base/base_uid" | cut -c 1-4
 }
 
-hash=$(uid_hash)
+long=$(uid_hash)
+hash=$(echo "$long" | cut -c 1-4)
+
+# The number of a maker of network cards belongs to a NanoKVM only. The others
+# get an address of the kind that anybody may choose.
+mac_of() { # the hash
+	case "$1" in
+	??????????) echo "$1" | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\)$/02:\1:\2:\3:\4:\5/' ;;
+	*) echo "48:da:35:6f:${1%??}:${1#??}" ;;
+	esac
+}
 
 set_hostname() {
 	prefix=$(first_line "/boot/hostname.prefix")
@@ -36,7 +51,7 @@ set_hostname() {
 last_mac() {
 	last=$(first_line $kept) || last=
 	digits=$(first_line /var/lib/gluur/hostname | sed -n 's/^.*-\([0-9a-f]\{4\}\)$/\1/p')
-	is_mac "$last" || [ -z "$digits" ] || last=48:da:35:6f:${digits%??}:${digits#??}
+	is_mac "$last" || [ -z "$digits" ] || is_rv1106 || last=48:da:35:6f:${digits%??}:${digits#??}
 	is_mac "$last" || last=$(first_line /sys/class/net/eth0/address)
 	echo "$last"
 }
@@ -48,7 +63,7 @@ set_mac() {
 	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
 	if ! is_mac "$mac"; then
 		if [ -n "$hash" ]; then
-			mac=48:da:35:6f:${hash%??}:${hash#??}
+			mac=$(mac_of "$long")
 		else
 			mac=$(last_mac)
 			echo "the number of the chip is missing, so eth0 keeps its last address" >&2

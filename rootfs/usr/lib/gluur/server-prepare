@@ -3,6 +3,11 @@
 # What has to be in place before the server starts.
 . /usr/lib/gluur/common.sh
 
+if is_rv1106; then
+	mountpoint -q "/sys/kernel/config" || { echo "configfs is not mounted" >&2; exit 1; }
+	exit 0
+fi
+
 # Our driver for the crypto engine. Without it the server encrypts in software.
 [ -e "/dev/nk-srtp" ] || insmod "$(module_file nk_srtp)" || echo "nk_srtp not loaded; encrypting in software" >&2
 

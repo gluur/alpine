@@ -61,6 +61,9 @@ while [ $ending = no ]; do
 		[ -z "$gluur_system" ] || [ -z "$gluur_system_keys" ] || set -- "$@" --system-keys "$gluur_system_keys"
 		[ -z "$gluur_versions" ] || set -- "$@" --versions "$gluur_versions"
 		[ -z "$gluur_usb_id" ] || set -- "$@" --usb-id "$gluur_usb_id"
+		# A board with a card has the two systems on it, or in its eMMC.
+		[ "$DISK" = mmcblk0 ] || set -- "$@" --card "/dev/$DISK"
+		[ "$(disk_kind "$DISK")" != MMC ] || set -- "$@" --card-says /run/gluur-data
 		# Always this folder: without the partition nothing can be made in it, and
 		# the server then has no images, instead of filling the system.
 		set -- "$@" --images /data/images

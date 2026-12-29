@@ -3,6 +3,14 @@
 # Shared by the scripts in this directory.
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
 
+# The disk with this system: the card, or the eMMC of a board that has one. Our
+# boot loader names one of its partitions in root=, and Linux always calls the
+# eMMC of such a board mmcblk0 and the card mmcblk1.
+DISK=mmcblk0
+if read -r words 2> /dev/null < /proc/cmdline; then
+	case " $words" in *" root=/dev/mmcblk1p"*) DISK=mmcblk1 ;; esac
+fi
+
 # A sysfs or configfs attribute, or a small file with one line. With echo and
 # not printf: each write replaces the value of an attribute, and BusyBox's
 # printf may send the newline separately.
@@ -42,12 +50,28 @@ sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 LOST=/run/gluur-state-lost
 export LOST
 
-# ext4 in a place of the card that has no partition yet, and on the card when
+# "SD", or "MMC" for an eMMC
+disk_kind() { cat "/sys/class/block/$1/device/type" 2> /dev/null || echo unknown; }
+
+# The name of the card, on a board that started from its eMMC. Not to be used
+# for a system on a card: then the other disk has the original system.
+extra_card() {
+	[ "$(disk_kind "$DISK")" = MMC ] || return 1
+	for other in /sys/class/block/mmcblk[0-9]; do
+		other=${other##*/}
+		[ "$other" != "$DISK" ] && [ "$(disk_kind "$other")" = SD ] || continue
+		echo "$other"
+		return 0
+	done
+	return 1
+}
+
+# ext4 in a place of a disk that has no partition yet, and on the card when
 # this ends. Without discarding the blocks first, which can take minutes.
-new_file_system() { # start and count in sectors, label, more options
-	place=$(losetup -f) && losetup -o $(($1 * 512)) "$place" /dev/mmcblk0 || return 1
-	blocks=$(($2 / 8)) label=$3
-	shift 3
+new_file_system() { # disk, start and count in sectors, label, more options
+	place=$(losetup -f) && losetup -o $(($2 * 512)) "$place" "/dev/$1" || return 1
+	blocks=$(($3 / 8)) label=$4
+	shift 4
 	mke2fs -q -F -t ext4 -L "$label" "$@" -b 4096 -e remount-ro \
 		-O ^orphan_file,^metadata_csum_seed -E nodiscard "$place" $blocks && blockdev --flushbufs "$place"
 	made=$?
@@ -71,12 +95,22 @@ kill_pidfile() {
 	rm -f "$1"
 }
 
-# The board for which this image was made, if the hardware cannot tell: the
-# builder of the image writes the file. Anything else in it counts as no file.
+# The board for which this image was made, if the hardware cannot tell or has
+# nothing of a NanoKVM: the builder of the image writes the file. Anything else in it counts as no file.
 marked_board() {
 	[ -f /etc/gluur-board ] && [ ! -L /etc/gluur-board ] || return 1
 	case "$(cat /etc/gluur-board 2> /dev/null)" in
 	nanokvm-lite) echo nanokvm-lite ;;
+	jetkvm) echo jetkvm ;;
+	picokvm) echo picokvm ;;
+	*) return 1 ;;
+	esac
+}
+
+# The boards with the RV1106 of Rockchip: JetKVM and PicoKVM. See "rv1106".
+is_rv1106() {
+	case "$(marked_board)" in
+	jetkvm | picokvm) return 0 ;;
 	*) return 1 ;;
 	esac
 }

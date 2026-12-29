@@ -107,12 +107,14 @@ for_linux_7() {
 
 case "${1:-}" in
 start)
+	! is_rv1106 || exec /usr/lib/gluur/rv1106 kmod
 	case "$(uname -r)" in
 	5.*) for_linux_5 ;;
 	*) for_linux_7 ;;
 	esac
 	;;
 wifi)
+	! is_rv1106 || exit 3 # none of these boards has it
 	chip || exit 3
 	load cfg80211
 	aic8800

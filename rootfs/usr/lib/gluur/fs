@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # /boot and configfs. The partition for what changes: "state". /data: "data".
 . /usr/lib/gluur/common.sh
-DISK=mmcblk0
 
 mounted() { mountpoint -q "$1"; }
 

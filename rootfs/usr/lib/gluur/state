@@ -11,7 +11,6 @@
 # If it cannot be used, the start goes on with an empty folder in RAM, for the
 # network and SSH with the keys of /boot. $LOST tells the others.
 . /usr/lib/gluur/common.sh
-DISK=mmcblk0
 PART=${DISK}p8
 DEV=/dev/$PART
 DIR=/var/lib/gluur
@@ -29,12 +28,12 @@ make() {
 		say "not made: this card has another layout"
 		return 1
 	fi
-	if [ "$(sectors $DISK size)" -lt $((START + COUNT)) ]; then
+	if [ "$(sectors "$DISK" size)" -lt $((START + COUNT)) ]; then
 		say "not made: the card is too small, it needs 2 GB"
 		return 1
 	fi
 	say "making the partition"
-	new_file_system $START $COUNT $LABEL && gluur-card link 8 $START $COUNT
+	new_file_system "$DISK" $START $COUNT $LABEL && gluur-card link 8 $START $COUNT
 }
 
 repair() {
@@ -48,8 +47,8 @@ repair() {
 
 start() {
 	! mountpoint -q $DIR || return 0
-	if { there || make; } && show_node $PART && repair && mount -t ext4 -o nodev,noatime "$DEV" $DIR; then
-		hide_node $PART
+	if { there || make; } && show_node "$PART" && repair && mount -t ext4 -o nodev,noatime "$DEV" $DIR; then
+		hide_node "$PART"
 		status=0
 	else
 		say "NOT USED: nothing that changes is stored, and nobody can log in to the page"

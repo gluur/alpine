@@ -10,6 +10,9 @@ An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
 userland and works with our Linux 7.3, our 5.10.276 and the vendor's 5.10.4.
 
+It also builds for 32-bit ARM, for the JetKVM and the Luckfox PicoKVM (Rockchip
+RV1106). That has only started in QEMU, see "Boards with the RV1106".
+
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
 - `tools/firewall.c`: limits where one user connects to
@@ -24,6 +27,11 @@ On x86-64 Linux, without root rights:
     CC="zig cc -target riscv64-linux-musl -mcpu=baseline_rv64" ./build.sh
     APK=/path/to/apk.static ./build-rootfs.sh out/rootfs.tar.gz
 
+For the RV1106:
+
+    ARCH=armv7 CC="zig cc -target arm-linux-musleabihf -mcpu=cortex_a7" ./build.sh
+    ARCH=armv7 APK=/path/to/apk.static ./build-rootfs.sh out/rootfs-armv7.tar.gz
+
 These files are not in the archive. `gluur/gluur` adds them.
 `--vendor VENDOR` does it here, for all but the server; the head of
 `build-rootfs.sh` says how:
@@ -36,7 +44,7 @@ These files are not in the archive. `gluur/gluur` adds them.
 | Wi-Fi firmware | `/lib/firmware/` |
 | the server | `/usr/bin/gluur` |
 
-`packages.lock` pins each package. Alpine removes old builds, so when a version
+`packages.lock`, or `packages.armv7.lock`, pins each package. Alpine removes old builds, so when a version
 is gone, run with `UPDATE_LOCK=1` and commit the new file.
 
 ## Login
@@ -324,6 +332,41 @@ like a Cube, so its image has the file `/etc/gluur-board` with the line
 mark the server gets `--board nanokvm-lite`, and nothing touches the buttons of the
 host or the display, see `HARDWARE.md`.
 
+## Boards with the RV1106
+
+The mark is `jetkvm` or `picokvm`. These boards have storage of their own (eMMC,
+`mmcblk0`) and a place for a card (`mmcblk1`). `root=` in the command line of Linux
+says which of them has the system; everything below that names `mmcblk0` means that
+one. The partitions are the same.
+
+- `rv1106 kmod` loads the drivers, and `board` has nothing to set up: the device
+  tree does that.
+- The board has no MAC address of its own. `identity` makes one from the number of
+  the chip, so it is always the same.
+- The login on the serial port is on `ttyS2`.
+
+**With the system on the eMMC, a card is optional.** At the start, `data` looks at
+the card in the device:
+
+| Card | `/data` |
+|---|---|
+| none | partition 9 of the eMMC |
+| with one partition only, ours, `GLUUR-DATA` | on the card. The images in the eMMC stay there, and are counted for the page |
+| anything else | partition 9 of the eMMC. The card is not mounted and not changed |
+
+`/run/gluur-data` tells the server what is in the slot, and `data watch` looks at it
+every 5 seconds. When an administrator says so in the page, the server writes the
+file `card` for `system-apply`, with `erase` and the number of that card, or
+`restart`. `data erase-card` compares the number again, erases that card and
+restarts the device. A card that was taken out while it was in use needs a restart,
+also when it is back. The server's `notes/card.md` describes both files.
+
+A computer cannot reach partition 3 of an eMMC. So `gluur-config` also looks at a
+card with a FAT volume `GLUUR`, in the same way.
+
+With the system on a card, nothing touches the eMMC: it has the original system,
+and our boot loader switches it off for Linux.
+
 ## Flag files on the first partition
 
 None is needed for normal use.
@@ -474,8 +517,9 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
     tests/tools/run.sh                  # the mark, new partitions, the firewall
     tests/rootfs.sh                     # contents of the archive
 
-They run on x86-64 with stand-ins for the hardware. The riscv64 system is
-started in QEMU by the tests in `images/nanokvm/tests` of `gluur/gluur`.
+They run on x86-64 with stand-ins for the hardware. The complete systems are
+started in QEMU by the tests in `images/nanokvm/tests` and `images/picokvm/tests` of
+`gluur/gluur`. Those for the PicoKVM also test the card.
 
 ## License
 

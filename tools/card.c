@@ -41,7 +41,16 @@ static const uint32_t PLACES[2] = {0x18000, 0x18400};
 static const char *disk(void)
 {
 	const char *path = getenv("GLUUR_CARD"); // a plain file, for tests
-	return path != NULL ? path : "/dev/mmcblk0";
+	if (path != NULL)
+		return path;
+	// The one with the root partition: "common.sh" says why these two.
+	char line[2048] = "";
+	int fd = open("/proc/cmdline", O_RDONLY | O_CLOEXEC);
+	ssize_t got = fd >= 0 ? read(fd, line + 1, sizeof line - 2) : 0;
+	*line = ' ';
+	if (fd >= 0)
+		close(fd);
+	return got > 0 && strstr(line, " root=/dev/mmcblk1p") != NULL ? "/dev/mmcblk1" : "/dev/mmcblk0";
 }
 
 static void die(const char *what)

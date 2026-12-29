@@ -17,8 +17,7 @@
 # setting may be printed, because the start log keeps what services say.
 . /usr/lib/gluur/common.sh
 umask 077
-PART=mmcblk0p3
-DEV=/dev/$PART
+PART=${DISK}p3
 CARD=/run/gluur-config
 LIMIT=60 # seconds for the program
 gluur_program=/usr/bin/gluur
@@ -109,7 +108,8 @@ import() {
 	return 0
 }
 
-look() {
+look() { # partition
+	PART=$1 DEV=/dev/$1
 	if [ ! -e "/sys/class/block/$PART" ]; then
 		say "this card has no configuration partition"
 		return 0
@@ -121,7 +121,7 @@ look() {
 	fi
 	: > /run/gluur-import.log
 	mkdir -p "$CARD"
-	show_node $PART
+	show_node "$PART"
 	# To look, without writing to the card.
 	if mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "$DEV" "$CARD" 2> /dev/null; then
 		import
@@ -134,8 +134,24 @@ look() {
 		status=1
 	fi
 	# As with /data: nothing can give it to the attached computer.
-	hide_node $PART
+	hide_node "$PART"
 	return $status
+}
+
+# Nobody can put an eMMC into a computer. So on a board with one, a card with a
+# FAT volume GLUUR and gluur.toml on it does the same, for example after a lost
+# password. Any other card is left alone.
+settings_card() {
+	card=$(extra_card) || return 1
+	PART=${card}p1
+	[ -e "/sys/class/block/$PART" ] || return 1
+	show_node "$PART"
+	blkid "/dev/$PART" 2> /dev/null | grep -q ' LABEL="GLUUR".* TYPE="vfat"' &&
+		mkdir -p "$CARD" && mount -t vfat -o ro,nodev,nosuid,noexec,umask=077 "/dev/$PART" "$CARD" 2> /dev/null || return 1
+	[ -f "$CARD/gluur.toml" ]
+	found=$?
+	umount "$CARD"
+	return $found
 }
 
 given() { [ -e "$OUT/$1" ] || [ -L "$OUT/$1" ]; }
@@ -160,11 +176,17 @@ start)
 		# There may be users that cannot be read now.
 		say "NOT imported: nothing can be stored"
 		close_setup
-		hide_node $PART
+		hide_node "$PART"
 		exit 1
 	fi
-	look
+	# An error closes the setup, and the last look decides. So the card comes last.
+	look "${DISK}p3"
 	status=$?
+	if settings_card; then
+		say "from the card"
+		look "$PART"
+		status=$?
+	fi
 	! given hostname || apply_hostname || say "NOT applied: hostname"
 	exit $status
 	;;

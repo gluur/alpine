@@ -1,0 +1,41 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# What is different on the boards with the RV1106 of Rockchip, JetKVM and PicoKVM:
+# all parts are in the device tree, so there are no pins to set and nothing to find.
+#
+# rv1106 kmod    loads the drivers
+# rv1106 number  prints a number that belongs to this board and stays the same
+. /usr/lib/gluur/common.sh
+
+# What can be in one of the two boards. A driver without its part does nothing.
+# Linux gives the display no name by which it would find its driver.
+VIDEO="tc358743 phy-rockchip-inno-csidphy dw-mipi-csi2rx rockchip-cif rockchip-vepu540c rockchip-rga"
+OTHER="rk3_crypto at24 pwm_bl panel-mipi-dbi edt-ft5x06 hynitron-cst816x"
+
+kmod() {
+	failed=0
+	for name in $VIDEO $OTHER; do
+		modprobe "$name" || { echo "cannot load $name" >&2; failed=1; }
+	done
+	return $failed
+}
+
+# The chip has a number of 16 bytes at place 10 of its fixed memory. It is only
+# read. Without it: the number of the eMMC, but not that of a card.
+number() {
+	for file in /sys/bus/nvmem/devices/rockchip-otp*/nvmem; do
+		[ -r "$file" ] || continue
+		hex=$(dd if="$file" bs=1 skip=10 count=16 2> /dev/null | od -An -v -tx1 | tr -d ' \n')
+		case "$hex" in *[1-9a-e]*) [ ${#hex} != 32 ] || { echo "$hex"; return; } ;; esac
+	done
+	[ "$(disk_kind "$DISK")" != MMC ] || cat "/sys/class/block/$DISK/device/cid"
+}
+
+case "${1:-}" in
+kmod) kmod ;;
+number) number ;;
+*)
+	echo "usage: $0 kmod|number" >&2
+	exit 2
+	;;
+esac

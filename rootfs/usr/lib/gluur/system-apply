@@ -171,6 +171,28 @@ set_ssh() {
 	fi
 }
 
+# An administrator said in the page what happens with the card of a board with
+# eMMC: "erase ID" or "restart". It takes longer than the server waits; "data"
+# says in its own file how it goes on.
+set_card() {
+	file=$FROM/card
+	[ -e "$file" ] || [ -L "$file" ] || return 0
+	wish=
+	if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c '%u %a' "$file")" = "0 600" ]; then
+		wish=$(head -c 100 "$file")
+	fi
+	# First, so that it never happens a second time.
+	rm -f "$file" && sync || return 1
+	case "$wish" in
+	restart) set -- restart ;;
+	"erase "*[!0-9a-f]* | "erase ") set -- ;;
+	"erase "*) set -- erase-card "${wish#erase }" restart ;;
+	*) set -- ;;
+	esac
+	[ $# -gt 0 ] || { say "the card: nothing done, the request is not valid"; return 1; }
+	start-stop-daemon --start --background --exec /usr/lib/gluur/data -- "$@"
+}
+
 one_at_a_time() {
 	exec 9> $SYSTEM/lock
 	tries=0
@@ -202,6 +224,7 @@ now)
 	# This says in the log what is wrong. It must not cost root its password, and
 	# that is what the server does after an error.
 	/usr/lib/gluur/time start 9>&- || :
+	set_card 9>&- || status=1
 	exit $status
 	;;
 serve)

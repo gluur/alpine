@@ -1,11 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
-# The login on the serial port UART1, for root with its password. The start
+# The login on the serial port UART1, or UART2 of an RV1106, for root with its password. The start
 # messages go there too, or to another port: that is up to the boot files of the card.
 #
 # console         waits for a login; init starts it again when it ends
 # console end     ends an open login, because the password is another one
+. /usr/lib/gluur/common.sh
 PORT=ttyS1
+! is_rv1106 || PORT=ttyS2
 PID=/run/gluur-console # getty, login and the shell are one process after another
 
 if [ "${1:-}" = end ]; then
