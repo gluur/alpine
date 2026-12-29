@@ -229,12 +229,58 @@ device starts all the same, with an empty folder in RAM: network and SSH with th
 keys on `/boot` work, but **the page closes the setup, so that no stranger
 becomes administrator.** A new image makes the partition anew.
 
-`/boot` is mounted read-only. Only `start_ssh_once` is removed there.
+`/boot` is mounted read-only. Only `start_ssh_once` is removed there, and what a [factory reset](#factory-reset) erases.
 
 **Whoever has the card has the device.** The card is not encrypted. Another computer
 can read the users, the hashes, the key of the certificate, the Wi-Fi password and
 the SSH host keys on it, and change the system. Before you give a card or a device
 away, erase the whole card: writing the image again leaves old data behind it.
+
+## Factory reset
+
+It makes the device as new. There are two ways to ask for it:
+
+- in the web page, as an administrator with the password
+- with an empty file `factory-reset` on the first partition of the card or on the volume `GLUUR`, where `gluur.toml` goes. Capitals do
+  not matter, and `factory-reset.txt` works too, because Windows hides the end of a name. A device with an eMMC also takes it from a
+  card with the name `GLUUR`.
+
+> [!WARNING]
+> After a reset **the first person who opens the page becomes the administrator**. To be sure that this is you, put a
+> `gluur.toml` with `[admin]` next to the file: the reset comes first, then the import, and only then the network.
+
+**If only the password is lost, do not reset the device.** `gluur.toml` with `[admin]` alone gives a new password and keeps everything else.
+
+| Erased | Stays |
+|---|---|
+| Users, passwords, login codes, passkeys, tokens | Both systems, and which of them starts |
+| SSH: the switch, all keys, the host keys, root's password | The boot loader and its settings |
+| Network, Wi-Fi, name of the device, time servers, the stored time | Images and all other files in `/data`. Only the page can erase the images too |
+| All certificates and their keys | The list of update keys that ended, `versions/retired` |
+| Installed updates of the server: the one in the system runs again | What was found out about the board, and random numbers for the next start |
+| Start logs, `gluur.conf`, and anything else in `/var/lib/gluur` | `no-hw-pins` and `no-wifi` on the first partition |
+| On the first partition: `authorized_keys`, `sshd_config`, `start_ssh_once`, `hostname`, `hostname.prefix`, `eth.mac`, `ethmac`, `eth.nodhcp`, `resolv.conf` | |
+
+A key that was built into the image is gone too: otherwise its owner could still log in to the device of somebody else.
+
+Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, write the card anew.
+Whoever has the card in the hand, or the computer at the USB port while the card is open as a USB drive, can ask for a reset with the file.
+They could already read all settings and make themselves administrator before.
+
+How it works: `factory-reset` and `reset.sh`.
+
+1. The server writes `erase` or `erase images` to `/var/lib/gluur/state/system/factory-reset` (owner root, mode 0600) and runs
+   `system-changed`. The system notes its version beside it and restarts the device 2 seconds later. While an update is written, waits for
+   its start or is on trial, it deletes the wish and returns an error, because another system might start next. A file on the card
+   becomes the same wish at the start. It is removed first, and the partition is mounted again to look. If the file is still there, nothing is
+   erased, because each start would do it again.
+2. At the next start `state` runs `factory-reset start`, right after it mounted the partition and before anything reads a setting. **One step
+   decides: the whole folder `state` gets the name `state.old`.** Before it everything is there, after it nothing of it is used any more.
+3. The rest is erased, then `state.old`, and the wish in it last. If the power goes, the next start sees `state.old` and goes on.
+
+A wish counts only for the version that took it. Another one is deleted. `/run/gluur-factory-reset` has the line `possible` if the page can offer
+the reset: not without the partition for settings, and not if `gluur.conf` puts the settings or versions in another folder. The start log and
+the serial port have lines with `factory reset:`.
 
 ## Two systems, the guard and the watchdog
 
@@ -395,6 +441,7 @@ None is needed for normal use.
 | `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
 | `no-wifi` | no Wi-Fi driver is loaded |
 | `usb-drive` | the boot loader opens the card as a USB drive, once, and removes the file. See the [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive) |
+| `factory-reset` | erases all settings, once, see [Factory reset](#factory-reset) |
 | `eth.nodhcp`, `resolv.conf` | fixed address and name servers, for the time that the server does not manage the network |
 
 ## Configuration partition
@@ -489,7 +536,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
   and loads its I2C bus, `/dev/i2c-5`.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
-  `gluur-screen` 8106, `gluur-look` 8107.
+  `gluur-screen` 8106, `gluur-look` 8107, `gluur-acme` 8108.
 
 ## For an SD card image
 
@@ -527,6 +574,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Tests
 
     tests/lint.sh                       # shellcheck
+    tests/reset/run.sh                  # the factory reset, with the power cut before each step; needs only BusyBox
     tests/make-root.sh DIR              # x86-64 root for the next five
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/login/run.sh         # root's password and SSH, with the real sshd and ssh
