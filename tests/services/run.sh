@@ -269,7 +269,7 @@ for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 done
 echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
 
-# The image for the NanoKVM Lite has a mark. The first runs with a Cube's detection still have to do.
+# The image for the NanoKVM Lite has a mark.
 lite='gpio(503|505|507|502|371)/|export "(503|505|507|502|371)|0x0300105C|0x03001054|"insmod"'
 for case in "|beta|start" "|beta|re-init" "|pcie|start" "|alpha|start" "|alpha|re-init"; do
 	IFS='|' read -r devices hw action <<-EOF
@@ -285,15 +285,16 @@ for case in "|beta|start" "|beta|re-init" "|pcie|start" "|alpha|start" "|alpha|r
 	diff "$work/want" "$work/b" || fail "Lite: $case"
 	[ "$hw" = alpha ] || grep -q 'gpio451/value' "$work/b" || fail "Lite: $case: 451 has to be as on the Cube"
 done
-# Also while the board is not known yet
-for devices in "" "4-0x2c" "4-0x2b 4-0x44" "5-0x3c 4-0x2b" "1-0x3d"; do
+# Also while the board is not known yet: then nothing looks for a display, and the rest is as on a Cube.
+for devices in "" "4-0x2c" "4-0x2b 4-0x44" "4-0x2b"; do
 	for side in a b; do
 		board_root "$devices" "" ""
 		[ $side = a ] || echo nanokvm-lite > "$r/etc/gluur-board"
 		trace /usr/lib/gluur/board start > "$work/$side"
 		cat "$r"/etc/kvm/hw "$r"/etc/kvm/hdmi_version > "$work/found.$side" 2> /dev/null || :
 	done
-	! grep -E 'gpio(503|505|507)/|export "(503|505|507)|0x0300105C|0x03001054' "$work/b" || fail "Lite: a button is touched: $devices"
+	! grep -E "$lite|\"-ry\", \"[15]\"" "$work/b" || fail "Lite: a pin of the header is used: $devices"
+	grep -q 'gpio506/value' "$work/b" && grep -q 'gpio451/value' "$work/b" || fail "Lite: Wi-Fi or HDMI chip: $devices"
 	diff "$work/found.a" "$work/found.b" || fail "Lite: other findings: $devices"
 done
 # A mark that is damaged or not known changes nothing.

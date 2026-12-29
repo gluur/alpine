@@ -138,6 +138,18 @@ detect_hdmi() {
 	put $version "$CONF/hdmi_version"
 }
 
+wifi_again() {
+	gpio_set $WIFI_EN 1
+	put $WIFI_EN "$GPIO/unexport"
+	sync
+}
+
+found_beta() {
+	put beta "$CONF/hw"
+	sync
+	wifi_again
+}
+
 detect() {
 	[ -e "$CONF/hdmi_version" ] || rm -f "$CONF/hw"
 	if [ -e "$CONF/hw" ]; then
@@ -149,6 +161,13 @@ detect() {
 	gpio_export $WIFI_EN
 	gpio_dir $WIFI_EN out
 	gpio_set $WIFI_EN 0
+	if [ $lite = 1 ]; then
+		# Known already. To look for a display would send on GPIOA15 and GPIOA27,
+		# which are free pins on the header of a Lite.
+		detect_hdmi
+		found_beta
+		return
+	fi
 	front_panel_pins
 	alpha_oled_pins
 	oled_on $ALPHA_OLED_RST
@@ -169,13 +188,10 @@ detect() {
 		sync
 		echo "found a PCIe card; restarting once"
 		reboot
+		wifi_again
 	else
-		put beta "$CONF/hw"
-		sync
+		found_beta
 	fi
-	gpio_set $WIFI_EN 1
-	put $WIFI_EN "$GPIO/unexport"
-	sync
 }
 
 init() {

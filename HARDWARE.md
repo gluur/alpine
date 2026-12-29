@@ -92,8 +92,11 @@ writes `/etc/gluur-board` with the line `nanokvm-lite`. Any other text counts as
 file. Then `board` leaves out:
 
 - GPIO 503 and 505 and their pin selects, and GPIO 507, the reset button of alpha boards;
-- the display: GPIO 502 or 371, and `i2c-gpio` with bus 5. While the type of the board
-  is not known, at the first start, the detection uses them all the same.
+- the display: GPIO 502 or 371, and `i2c-gpio` with bus 5, which is GPIOA15 and GPIOA27;
+- the search for a display at the first start. It writes `beta`, and looks only for the HDMI chip.
+
+So `board` makes none of GPIOA22, GPIOA23, GPIOA25 and GPIOA27 of a Lite an output. It switches GPIOA22 and GPIOA27 to
+GPIO, where they are inputs.
 
 451 and the rest are as on the Cube. `server-run` starts the server with `--board nanokvm-lite`.
 
