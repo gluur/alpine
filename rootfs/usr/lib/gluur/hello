@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# Says which Gluur this is, for example:
+#
+#   Gluur 0.1.0 for NanoKVM Cube and NanoKVM PCIe
+#
+# init runs it before OpenRC, so this line comes first on the port of the start messages. "console"
+# puts it above the login. Both files are from the builder of the image; without them it says less
+# or nothing. It runs before anything is mounted, so it reads only the system.
+read -r version 2> /dev/null < /etc/gluur-system-version || :
+[ -n "$version" ] || exit 0
+boards=
+while read -r word names; do
+	[ "$word" != for: ] || { boards=$names; break; }
+done 2> /dev/null < /usr/share/gluur/manifest.txt || :
+case "$boards" in *", "*) boards="${boards%, *} and ${boards##*, }" ;; esac
+echo "Gluur $version${boards:+ for $boards}"
