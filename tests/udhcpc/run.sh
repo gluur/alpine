@@ -6,7 +6,7 @@ tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$tmp/bin"
-sed "s|/usr/lib/gluur|$tmp|g" "$here/../../rootfs/usr/lib/gluur/udhcpc.script" > "$tmp/script"
+sed -e "s|/usr/lib/gluur|$tmp|g" -e "s|/run/gluur-net|$tmp/net|g" "$here/../../rootfs/usr/lib/gluur/udhcpc.script" > "$tmp/script"
 
 # Keeps the addresses in a file and the number of default routes in another.
 # Writes down each call that changes something.
@@ -181,6 +181,19 @@ run FAIL=192.0.2.1 RESOLV_EXIT=1 ip=192.0.2.7 mask=24 router=192.0.2.1 -- bound
 expect "$del
 -4 route add default via 192.0.2.1 dev eth7 metric 200
 resolv" 192.0.2.7/24 ''
+
+start 'time servers' 192.0.2.7/24 0
+run ip=192.0.2.7 mask=24 ntpsrv='192.0.2.2 192.0.2.3' -- bound
+check 'time servers' '192.0.2.2
+192.0.2.3' "$(cat "$tmp/net/ntp")"
+ln -s "$tmp/elsewhere" "$tmp/net/ntp.new"
+run ip=192.0.2.7 mask=24 ntpsrv=192.0.2.4 -- renew
+check 'not through a link' '192.0.2.4 no' "$(cat "$tmp/net/ntp") $([ -e "$tmp/elsewhere" ] && echo yes || echo no)"
+run ip=192.0.2.7 mask=24 -- renew
+check 'none any more' no "$([ -e "$tmp/net/ntp" ] && echo yes || echo no)"
+run ip=192.0.2.7 mask=24 ntpsrv=192.0.2.4 -- renew
+run -- deconfig
+check 'gone with the address' no "$([ -e "$tmp/net/ntp" ] && echo yes || echo no)"
 
 for event in leasefail nak other ''; do
 	start "nothing for '$event'" 198.51.100.1/24 1

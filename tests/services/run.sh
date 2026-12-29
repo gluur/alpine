@@ -803,6 +803,7 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		option dns 10.7.0.8 10.7.0.7
 		option domain example.test
 	EOF
+		option ntpsrv 10.7.0.6
 	cat > "$r/net.sh" <<-'EOF'
 		mount -t proc proc /proc
 		nsenter -t $PEER -n sh -c 'ip addr add 10.7.0.9/24 dev peer0; ip link set peer0 up; : > /tmp/leases; [ -n "$DHCP" ] && udhcpd /udhcpd.conf'
@@ -816,11 +817,13 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		echo
 		[ -L /etc/resolv.conf ] && echo link
 		cat /tmp/udhcpd.pid 2> /dev/null | xargs -r kill
+		cat /run/gluur-net/ntp 2> /dev/null
 		/usr/lib/gluur/eth stop
 	EOF
 	in_machine DHCP="${DHCP:-}" sh /net.sh > "$work/b" 2> "$work/log" || :
 	printf '%s\n%s\n%s \nlink\n' "$2" "$3" "$4" > "$work/a"
 	diff "$work/a" "$work/b" || { cat "$work/log"; fail "eth: $1"; }
+	[ -z "${DHCP:-}" ] || echo 10.7.0.6 >> "$work/a"
 }
 DHCP=1 eth_case "" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
 DHCP=1 CHOSEN="nameserver 192.0.2.53" eth_case "" 10.7.0.100/24 10.7.0.9 192.0.2.53

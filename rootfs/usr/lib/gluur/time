@@ -1,7 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
 # The clock: ntpd as the file "time" in the state folder says, which the server
-# writes. "ntp on" or "ntp off", then up to four lines "server NAME".
+# writes. "ntp on" or "ntp off", then up to four lines "server NAME". The time
+# servers that the router gives are used too, after those of the file, unless the
+# file "time-dhcp" says "off". It is a file of its own, because an older version
+# takes no other line in "time".
 #
 #   time start   ntpd as it should be. If nothing changed, it goes on
 #   time stop
@@ -9,6 +12,8 @@
 #                once an hour, and when the clock was set
 #   time begin   sets the clock to the time stored last, or to the date of this version if that is later
 #   time keep    stores the time, at the end
+#   time clock   takes the time of the file "clock" in the state folder, which the server
+#                writes from the browser, if no time server has set the clock since the start
 #
 # ntpd runs as the user ntp and may only set the clock. It writes into a pipe, and
 # "watch" is the one that writes the file for the page. Only "start" does that too, once.
@@ -21,11 +26,15 @@ NTPD_OPTS='' gluur_clock_every=3600
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
 FILE=$gluur_state/system/time
+FROM_BROWSER=$gluur_state/system/clock
+USE_DHCP=$gluur_state/system/time-dhcp # "on" or "off", without it on
+DHCP=/run/gluur-net/ntp # the time servers of the router, from "udhcpc.script" or the server
 DEFAULT=pool.ntp.org
 DIR=/run/gluur-ntp
 SAYS=$DIR/says # the pipe
 NTPD_PID=$DIR/pid
 USED=$DIR/used # how ntpd was started
+SYNCED=$DIR/synced # a time server has set the clock since the start
 PAGE=/run/gluur-time
 CLOCK=/var/lib/gluur/misc/shutdowntime # its date is the time; the name is that of older versions
 BUILT=/usr/share/gluur/date
@@ -71,6 +80,43 @@ read_file() {
 	[ -n "$wanted" ] && [ "$bytes" = "$size" ]
 }
 
+# An IPv4 address of one host, as numbers
+is_address() {
+	case "$1" in '' | *[!0-9.]* | .* | *. | *..* | *.*.*.*.*) return 1 ;; *.*.*.*) ;; *) return 1 ;; esac
+	rest=$1.
+	while [ -n "$rest" ]; do
+		part=${rest%%.*} rest=${rest#*.}
+		case "$part" in ????*) return 1 ;; esac
+		[ "$part" -le 255 ] || return 1
+	done
+	[ "${1%%.*}" -gt 0 ] && [ "${1%%.*}" -lt 224 ]
+}
+
+# Not wanted only if the file of the page says so, as the server writes it.
+dhcp_off() {
+	[ -f "$USE_DHCP" ] && [ ! -L "$USE_DHCP" ] && [ "$(stat -c '%u %a %s' "$USE_DHCP")" = "0 600 4" ] &&
+		[ "$(cat "$USE_DHCP")" = off ]
+}
+
+# What the router said, as it is. It comes from the network.
+router_says() {
+	[ -f $DHCP ] && [ ! -L $DHCP ] && head -c 400 $DHCP | tr -s ' \t' '\n'
+}
+
+# Adds the time servers of the router to $servers, up to the number given.
+add_dhcp() { # most
+	! dhcp_off || return 0
+	while read -r address || [ -n "$address" ]; do
+		is_address "$address" || continue
+		case " $servers " in *" $address "*) continue ;; esac
+		# shellcheck disable=SC2086 # names only, "set -f"
+		[ "$(set -- $servers && echo $#)" -lt "$1" ] || break
+		servers="$servers $address"
+	done <<-END
+		$(router_says)
+	END
+}
+
 # Sets $options for ntpd, or leaves them empty for "off".
 choose() {
 	if [ ! -e "$FILE" ] && [ ! -L "$FILE" ]; then
@@ -85,8 +131,15 @@ choose() {
 		options=$NTPD_OPTS
 		return
 	fi
+	# At most four: those of the file, then those of the router, and the default if the file names none.
+	if [ -n "$servers" ]; then
+		add_dhcp 4
+	else
+		add_dhcp 3
+		servers="$servers $DEFAULT"
+	fi
 	options=-N
-	for name in ${servers:-$DEFAULT}; do options="$options -p $name"; done
+	for name in $servers; do options="$options -p $name"; done
 }
 
 runs() {
@@ -181,6 +234,44 @@ keep() { # state
 }
 failed=
 
+# The clock was set as the page says it: from the browser.
+from_browser() {
+	now=$(date +%s)
+	mkdir -p $DIR
+	{
+		sed -e '/^checked /d' -e '/^offset /d' -e '/^server /d' $PAGE 2> /dev/null || echo "state waiting"
+		echo "checked $now"
+		echo "server browser"
+	} > $PAGE.clock && mv $PAGE.clock $PAGE
+	# "watch" writes the page from what it knows.
+	! pipe || { exec 8<> $SAYS && echo "gluur: browser" >&8; }
+}
+
+# Once: the file goes first. A number that cannot be right is not taken.
+clock() {
+	[ -e "$FROM_BROWSER" ] || [ -L "$FROM_BROWSER" ] || return 0
+	value=
+	if [ -f "$FROM_BROWSER" ] && [ ! -L "$FROM_BROWSER" ] && [ "$(stat -c '%u %a' "$FROM_BROWSER")" = "0 600" ] &&
+		[ "$(stat -c %s "$FROM_BROWSER")" -le 20 ]; then
+		IFS= read -r value < "$FROM_BROWSER" || :
+	fi
+	rm -rf "$FROM_BROWSER" && sync || return 1
+	read -r built 2> /dev/null < $BUILT && is_time "$built" || built=0
+	if ! is_time "$value" || [ "$value" -le "$built" ] || [ "$value" -ge 4102444800 ]; then # 2100
+		say "the time of the browser is not valid, so the clock stays"
+		return 1
+	fi
+	if [ -e $SYNCED ]; then
+		say "a time server has set the clock, so the time of the browser is not taken"
+		return 0
+	fi
+	date -s "@$value" > /dev/null || { say "the clock cannot be set"; return 1; }
+	say "the clock is set from the browser"
+	from_browser
+	# Also if the time stored before was later: that one was wrong.
+	keep synced
+}
+
 up() { read -r up _ < /proc/uptime && up=${up%%.*}; } # the clock may jump, this does not
 
 page() {
@@ -214,21 +305,41 @@ watch() {
 	is_time "$gluur_clock_every" && [ "$gluur_clock_every" -gt 0 ] || gluur_clock_every=3600
 	up
 	next=$((up + gluur_clock_every))
+	router=
 	while :; do
+		# A router that gives other time servers: ntpd takes them, if it is to run.
+		said=$(router_says) || said=
+		if [ "$said" != "$router" ]; then
+			router=$said
+			[ ! -e $USED ] || "$0" start < /dev/null > /dev/null 2>&1 7>&- 8>&- &
+		fi
+		wait=$((next - up))
+		[ $wait -le 5 ] || wait=5
+		since=$up
 		# shellcheck disable=SC3045 # BusyBox has it; a line without end would fill the memory
-		if [ "$up" -ge $next ] || ! IFS= read -r -t $((next - up)) -n 400 line <&8; then
+		if [ "$up" -ge $next ] || ! IFS= read -r -t $wait -n 400 line <&8; then
 			up
-			[ "$up" -ge $next ] || break # not because of the time
-			keep "$state"
-			next=$((up + gluur_clock_every))
+			if [ "$up" -ge $next ]; then
+				keep "$state"
+				next=$((up + gluur_clock_every))
+			elif [ "$up" = "$since" ]; then
+				sleep 1 # never round and round
+			fi
 			continue
 		fi
 		up
 		before=$state
 		case "$line" in
 		"gluur: off" | "gluur: waiting")
-			state=${line#gluur: } before='' checked='' offset='' server=''
+			state=${line#gluur: } before='' offset=''
+			[ "$server" = browser ] || checked='' server=''
 			page
+			;;
+		"gluur: browser")
+			[ "$state" != synced ] || continue
+			checked=$(date +%s) offset='' server=browser
+			page
+			continue
 			;;
 		"ntpd: reply from "*": offset:"*)
 			[ "$state" != off ] || continue
@@ -247,6 +358,7 @@ watch() {
 		"ntpd: setting time to "*)
 			[ "$state" != off ] || continue
 			state=synced checked=$(date +%s) offset=''
+			[ "$server" != browser ] || server=''
 			page
 			say "${line#ntpd: }"
 			keep synced
@@ -258,6 +370,7 @@ watch() {
 			say "no time server answers"
 			;;
 		esac
+		[ "$state" != synced ] || [ -e $SYNCED ] || : > $SYNCED
 		if [ "$state" = synced ] && [ "$before" != synced ]; then
 			say "the clock is right${server:+, as $server says}"
 			keep synced
@@ -274,8 +387,9 @@ stop)
 watch) watch ;;
 begin) begin ;;
 keep) keep "$(sed -n 's/^state //p' $PAGE 2> /dev/null)" ;;
+clock) clock ;;
 *)
-	echo "usage: $0 start|stop|watch|begin|keep" >&2
+	echo "usage: $0 start|stop|watch|begin|keep|clock" >&2
 	exit 2
 	;;
 esac
