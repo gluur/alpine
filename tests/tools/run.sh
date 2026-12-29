@@ -51,6 +51,53 @@ card mark b yes
 ! card mark c no 2> /dev/null && ! card mark a 2> /dev/null && ! card mark a maybe 2> /dev/null || fail "a wrong mark"
 is "nothing else was written" "$(card mark)" "3 b yes"
 
+# --- the USB drive: its time, and the wish for it
+text() { copy "$1" | tail -c +5 | tr '\0' ' ' | sed 's/ *$//'; }
+rm "$GLUUR_CARD" && truncate -s 640M "$GLUUR_CARD"
+! card idle && ! card idle 5 && ! card drive 2> /dev/null || fail "without a mark"
+card mark a no
+is "no time yet" "$(card idle)" ""
+card idle 15
+is "a time" "$(card mark) $(card idle)" "2 a no 15"
+is "as mark.py writes it" "$(text $second)" "gluur_mark=1 gluur_n=0x2 gluur_keep=a gluur_once=no gluur_page_idle=15"
+before=$({ copy $first; copy $second; } | sha256sum)
+card idle 15
+is "the same again" "$({ copy $first; copy $second; } | sha256sum)" "$before"
+for wrong in 2 05 " 5" x -1 ""; do
+	! card idle "$wrong" 2> /dev/null || fail "idle: $wrong"
+done
+card mark b yes
+is "an update keeps it" "$(card mark) $(card idle)" "3 b yes 15"
+! card drive || fail "the drive instead of a trial"
+card mark b no
+card drive
+is "the wish" "$(card mark) $(card idle)" "5 b usb 15"
+card idle 0
+is "a time keeps the wish" "$(card mark) $(card idle)" "6 b usb 0"
+card mark a no
+is "going back keeps it" "$(card mark) $(card idle)" "7 a no 0"
+python3 -I - "$GLUUR_CARD" <<'E'
+import struct, sys, zlib
+with open(sys.argv[1], "r+b") as f:
+    for sector, n in (0x18000, 0xfffeffff), (0x18400, 0xffff0000):
+        data = (b"gluur_mark=1\0gluur_n=%#x\0gluur_keep=a\0gluur_once=no\0gluur_tried=yes\0gluur_page_idle=60" % n).ljust(508, b"\0")
+        f.seek(sector * 512)
+        f.write(struct.pack("<I", zlib.crc32(data)) + data)
+E
+card idle 5
+is "the numbers begin again" "$(card mark) $(card idle)" "2 a no 5"
+is "with the note of the boot loader" "$(text $second)" "gluur_mark=1 gluur_n=0x2 gluur_keep=a gluur_once=no gluur_page_idle=5 gluur_tried=yes"
+card seen a
+is "seen keeps the time" "$(card mark) $(card idle)" "3 a no 5"
+card drive
+card idle default
+is "no time any more" "$(card mark) $(card idle)" "5 a usb "
+card idle default
+is "no time twice" "$(card mark) $(card idle)" "5 a usb "
+echo "ok: gluur-card: the time of the USB drive stays with every write, and the wish for the drive"
+rm "$GLUUR_CARD" && truncate -s 640M "$GLUUR_CARD"
+card mark a no
+
 # --- an update that did not stay
 tried() { # number, kept, once, more: to both copies, the second with a smaller number
 	python3 -I - "$GLUUR_CARD" "$@" <<'E'

@@ -6,6 +6,7 @@
 #
 #   ROOT  an unpacked x86-64 root of build-rootfs.sh with strace added
 #         (tests/make-root.sh makes it); it is copied, not changed
+#   CC    a compiler for this machine that can link statically, for gluur-card
 #
 # Needs unshare with user namespaces. No root rights.
 # shellcheck disable=SC2015 # "a && b || fail": fail does not return
@@ -802,6 +803,7 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		option router 10.7.0.9
 		option dns 10.7.0.8 10.7.0.7
 		option domain example.test
+		option ntpsrv 10.7.0.6
 	EOF
 	cat > "$r/net.sh" <<-'EOF'
 		mount -t proc proc /proc
@@ -815,11 +817,13 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		awk '/nameserver/{print $2}' /etc/resolv.conf | tr '\n' ' '
 		echo
 		[ -L /etc/resolv.conf ] && echo link
+		cat /run/gluur-net/ntp 2> /dev/null
 		cat /tmp/udhcpd.pid 2> /dev/null | xargs -r kill
 		/usr/lib/gluur/eth stop
 	EOF
 	in_machine DHCP="${DHCP:-}" sh /net.sh > "$work/b" 2> "$work/log" || :
 	printf '%s\n%s\n%s \nlink\n' "$2" "$3" "$4" > "$work/a"
+	[ -z "${DHCP:-}" ] || echo 10.7.0.6 >> "$work/a"
 	diff "$work/a" "$work/b" || { cat "$work/log"; fail "eth: $1"; }
 }
 DHCP=1 eth_case "" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
@@ -901,7 +905,8 @@ conf_root
 conf "empty partition"
 runs "import " "without files"
 [ -z "$(ls "$r/card")" ] && [ ! -e "$r/writable" ] || fail "config: writes to a card without files"
-[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 755 700 " ] || fail "config: modes of the state"
+# Also a folder that an older version left open
+[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 700 700 " ] || fail "config: modes of the state"
 echo x > "$r/card/gluur.toml.example"
 conf "the example"
 [ ! -e "$r/writable" ] || fail "config: writes to a card with nothing but the example"
@@ -1190,3 +1195,106 @@ EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
 echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, start_ssh_once, restart"
+
+# --- the USB drive: what the page sees, the time in the mark, and "open"
+new_root
+W=$r/var/lib/gluur/state/system
+mkdir -p "$W" "$r/boot"
+truncate -s 60M "$r/card"
+${CC:-cc} -O2 -static -o "$r/sbin/gluur-card" "$here/../../tools/card.c"
+echo ' root=/dev/mmcblk0p2 gluur.system=a gluur.start=kept ' > "$r/proc/cmdline"
+# shellcheck disable=SC2016 # the text of U-Boot, as it is
+printf '%s\n' 'gluur_idle=15' 'gluur_wish=if test "${gluur_once}" = usb;then x;fi' 'sdboot=mmc dev 0;run gluur_drive;false' > "$r/boot/uEnv.txt"
+printf '\000' >> "$r/boot/uEnv.txt"
+# As our fip.bin is made: the lists, and U-Boot packed behind 32 bytes of its own header
+fip() { # text in U-Boot
+	python3 -I - "$r/boot/fip.bin" "$1" <<'P'
+import lzma, struct, sys
+fip = bytearray(16384)
+struct.pack_into("<I", fip, 224, 4096)
+struct.pack_into("<I", fip, 4096 + 68, 8192)
+data = lzma.compress(b"x" * 4000 + sys.argv[2].encode() + b"y" * 4000, lzma.FORMAT_ALONE)
+open(sys.argv[1], "wb").write(bytes(fip[:8192 + 32]) + data + bytes(500))
+P
+}
+fip "Gluur SD card"
+stub start-stop-daemon <<-'EOF'
+	echo "$*" >> /restarts
+EOF
+stub logger <<-'EOF'
+	:
+EOF
+drive() { in_root env GLUUR_CARD=/card /usr/lib/gluur/usb-drive "$@" > "$work/log" 2>&1; }
+mark() { in_root env GLUUR_CARD=/card gluur-card "$@"; }
+says() { cat "$r/run/gluur-usb-drive" 2> /dev/null || echo nothing; }
+# shellcheck disable=SC2059 # a format
+give() { (umask 077 && printf "$2" > "$W/$1"); }
+asked() { [ -e "$r/restarts" ] && echo yes || echo no; }
+is() { [ "$2" = "$3" ] || fail "usb drive: $1: $2, not $3: $(cat "$work/log")"; }
+drive start || :
+is "no mark" "$(says)" nothing
+mark mark a no
+drive start
+is "the time of uEnv.txt" "$(says)" "minutes 15"
+is "readable for the server" "$(stat -c %a "$r/run/gluur-usb-drive")" 644
+give usb-drive-minutes '60\n'
+drive now
+is "the time of the page" "$(says) $(mark idle)" "minutes 60 60"
+is "one write" "$(mark mark)" "2 a no"
+drive now
+is "the same again" "$(mark mark)" "2 a no"
+for wrong in '2\n' '60' '60\n\n' '' 'open\n'; do
+	give usb-drive-minutes "$wrong"
+	drive now
+	is "not a time: $wrong" "$(mark mark) $(mark idle)" "2 a no 60"
+done
+give usb-drive-minutes '0\n'
+chmod 644 "$W/usb-drive-minutes"
+drive now
+is "readable by others" "$(mark idle)" 60
+rm "$W/usb-drive-minutes"
+give usb-drive-now 'open\n'
+drive start
+is "left over at a start" "$(mark mark) $(asked) $(ls "$W")" "2 a no no "
+for wrong in 'open' 'shut\n' 'open\nopen\n'; do
+	give usb-drive-now "$wrong"
+	drive now || :
+	is "not the request: $wrong" "$(mark mark) $(asked) $(ls "$W")" "2 a no no "
+done
+mark mark a yes
+give usb-drive-now 'open\n'
+drive now || :
+is "an update waits" "$(mark mark) $(asked) $(ls "$W")" "3 a yes no "
+mark mark a no
+echo ' gluur.system=b gluur.start=trial ' > "$r/proc/cmdline"
+give usb-drive-now 'open\n'
+drive now || :
+is "on trial" "$(mark mark) $(asked) $(ls "$W")" "4 a no no "
+# The server has kept it
+mark mark b no
+mkdir -p "$r/proc/77"
+printf 'gluur\000role\000update\000' > "$r/proc/77/cmdline"
+give usb-drive-now 'open\n'
+drive now || :
+is "an update is written" "$(mark mark) $(asked) $(ls "$W")" "5 b no no "
+rm -r "$r/proc/77"
+give usb-drive-now 'open\n'
+drive now
+is "open" "$(mark mark) $(mark idle) $(asked) $(ls "$W")" "6 b usb 60 yes "
+grep -q "usb-drive -- restart" "$r/restarts" || fail "usb drive: no restart"
+rm "$r/restarts"
+mark mark b no
+for without in "boot file" "drive in it" uEnv; do
+	fip "Gluur SD card"
+	cp "$r/boot/uEnv.txt" "$work/env"
+	case $without in
+	"boot file") rm "$r/boot/fip.bin" ;;
+	"drive in it") fip "Sipeed" ;;
+	uEnv) echo 'sdboot=boot' > "$r/boot/uEnv.txt" ;;
+	esac
+	give usb-drive-now 'open\n'
+	drive now || :
+	is "without $without" "$(says) $(mark mark) $(asked) $(ls "$W")" "nothing 7 b no no "
+	cp "$work/env" "$r/boot/uEnv.txt"
+done
+echo "ok: usb drive: said only if it can be opened; the time goes into the mark once; open only when wanted, not on trial or in an update"

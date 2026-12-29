@@ -1,0 +1,133 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The card as a USB drive, which only our boot file can do, before Linux starts. See
+# "The SD card as a USB drive" in the README of gluur/gluur.
+#
+#   usb-drive start     at the start of the system: a wish that is left over is deleted
+#   usb-drive now       after a change: the time, and "open" from the page
+#   usb-drive restart   restarts the device, so that the boot loader opens the drive
+#
+# The page writes "usb-drive-minutes" and "usb-drive-now" into the state folder.
+# The time goes into the mark on the card. What the page can do is in $SAYS,
+# which is there only if the boot file and the card can open the drive. Nothing
+# here erases anything.
+. /usr/lib/gluur/common.sh
+umask 022
+LC_ALL=C # so that lengths are in bytes
+export LC_ALL
+gluur_state=/var/lib/gluur/state
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+FROM=$gluur_state/system
+SAYS=/run/gluur-usb-drive
+ENV=/boot/uEnv.txt
+FIP=/boot/fip.bin
+
+say() {
+	echo "USB drive: $*"
+	logger -t gluur "USB drive: $*" 2> /dev/null || :
+}
+
+number_at() { # file, place
+	od -An -tu4 -j "$2" -N 4 "$1" 2> /dev/null | tr -dc 0-9
+}
+
+# U-Boot is packed in fip.bin: the header names the second list of parts at byte
+# 224, and that one the place of U-Boot at byte 68. The program begins 32 bytes
+# further. One that can open the drive has its name.
+boot_file_can() {
+	[ -f $FIP ] && list=$(number_at $FIP 224) || return 1
+	case "$list" in '' | ????????*) return 1 ;; esac
+	uboot=$(number_at $FIP $((list + 68)))
+	case "$uboot" in '' | ????????*) return 1 ;; esac
+	tail -c +$((uboot + 33)) $FIP | unlzma -c 2> /dev/null | grep -q 'Gluur SD card'
+}
+
+# shellcheck disable=SC2016 # the text of U-Boot, as it is
+can() {
+	gluur-card mark > /dev/null 2>&1 &&
+		grep -q '^gluur_wish=.*"\${gluur_once}" = usb' $ENV 2> /dev/null &&
+		grep -q '^sdboot=.*run gluur_drive;' $ENV &&
+		boot_file_can
+}
+
+# The time that counts: that of the mark, else that of uEnv.txt, else 5.
+minutes() {
+	time=$(gluur-card idle 2> /dev/null) || time=
+	[ -n "$time" ] || time=$(sed -n 's/^gluur_idle=//p' $ENV | tr -d '\r\000' | head -n 1)
+	case "$time" in 0 | 1 | 5 | 15 | 60) ;; *) time=5 ;; esac
+	echo "$time"
+}
+
+tell() {
+	if can; then
+		echo "minutes $(minutes)" > $SAYS.new && mv $SAYS.new $SAYS
+	else
+		rm -f $SAYS
+	fi
+}
+
+# The text of a file of the page, if it is as the server writes it: one line.
+wish_in() { # file
+	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u %a' "$1")" = "0 600" ] &&
+		size=$(stat -c %s "$1") && [ "$size" -le 20 ] || return 1
+	IFS= read -r line < "$1" || return 1
+	[ $((${#line} + 1)) = "$size" ] && echo "$line"
+}
+
+# Into the mark, which is written only if the time differs.
+store_minutes() {
+	file=$FROM/usb-drive-minutes
+	[ -e "$file" ] || [ -L "$file" ] || return 0
+	wish=$(wish_in "$file") || wish=
+	case "$wish" in
+	0 | 1 | 5 | 15 | 60) gluur-card idle "$wish" || say "the time could not be stored on the card" ;;
+	*) say "the file with the time is not valid" ;;
+	esac
+}
+
+open_drive() {
+	file=$FROM/usb-drive-now
+	[ -e "$file" ] || [ -L "$file" ] || return 0
+	wish=$(wish_in "$file") || wish=
+	# First, so that it never happens a second time.
+	rm -rf "$file" && sync || return 1
+	[ "$wish" = open ] || { say "not opened: the request is not valid"; return 1; }
+	[ -e $SAYS ] || { say "not opened: the boot file or the card cannot do it"; return 1; }
+	read -r line < /proc/cmdline || line=
+	running=$(echo " $line " | sed -n 's/.* gluur\.system=\([ab]\) .*/\1/p')
+	read -r _ kept once <<-END
+		$(gluur-card mark)
+	END
+	case " $line " in
+	*" gluur.start=trial "*)
+		[ "$kept" = "$running" ] || { say "not opened: this system is on trial"; return 1; }
+		;;
+	esac
+	[ "$once" != yes ] || { say "not opened: a new system waits for the next start"; return 1; }
+	gluur-card drive || { say "not opened: an update is written, or the card does not take the request"; return 1; }
+	say "the device restarts and opens the drive"
+	start-stop-daemon --start --background --exec /usr/lib/gluur/usb-drive -- restart
+}
+
+case "${1:-}" in
+start)
+	rm -rf $FROM/usb-drive-now
+	store_minutes
+	tell
+	;;
+now)
+	store_minutes
+	tell
+	open_drive
+	;;
+restart)
+	# After a moment, so that the page still gets its answer.
+	sleep 2
+	reboot
+	;;
+*)
+	echo "usage: $0 start|now|restart" >&2
+	exit 2
+	;;
+esac

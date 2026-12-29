@@ -19,6 +19,7 @@
 #   open_place NAME ro|rw   mounts one of them on $AT
 #   close_place             writes everything to the card and unmounts it
 #   erase_images            the images for the virtual drive
+#   forget_drive            what the mark on the card says about the USB drive, and nothing else in it
 STATE=${BASE:?}/state
 OLD=${BASE:?}/state.old
 WISH=$STATE/system/factory-reset
@@ -39,7 +40,7 @@ old_settings() { find "${OLD:?}" -mindepth 1 ! -path "$OLD/system" ! -path "$OLD
 
 # Settings on the first partition. Not here: the boot loader and its settings, and "no-hw-pins" and "no-wifi",
 # which are about the hardware.
-BOOT_SETTINGS="authorized_keys sshd_config start_ssh_once hostname hostname.prefix eth.mac ethmac eth.nodhcp resolv.conf"
+BOOT_SETTINGS="authorized_keys sshd_config start_ssh_once hostname hostname.prefix eth.mac ethmac eth.nodhcp resolv.conf usb-drive"
 
 is_there() { [ -e "$1" ] || [ -L "$1" ]; }
 
@@ -145,8 +146,9 @@ finish_reset() {
 		say "NOT COMPLETE: something cannot be erased. The next start tries it again"
 		return 1
 	fi
-	# Without these two it goes on: a damaged partition must not keep the device from a new beginning.
+	# Without these it goes on: a damaged partition must not keep the device from a new beginning.
 	erase_boot_settings || say "settings on the first partition could not be erased"
+	forget_drive || say "the mark still has the time of the USB drive, or the wish for it"
 	[ $images = no ] || erase_images || say "NOT ALL IMAGES ARE ERASED"
 	sync
 	old_settings -delete

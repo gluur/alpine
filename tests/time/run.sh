@@ -311,3 +311,94 @@ touch -d @1650000000 "$CLOCK"
 for text in "" "x" "-5" "1700000000000000"; do echo "$text" > "$D"; begins 1650000000; done
 rm "$D"; begins 1650000000
 echo "ok: the clock starts with the later of the stored time and the date of the version, whatever is wrong with one of them"
+
+step="from the router"
+D=$r/run/gluur-net/ntp
+mkdir -p "$r/run/gluur-net"
+rm -rf "$r/run/gluur-ntp/synced"
+expect() { case "$(args)" in *" -N $1 ") ;; *) fail "$step: $2: $(args)" ;; esac; }
+echo 127.0.0.5 > "$D"
+write 'ntp on\n'
+apply
+expect "-p 127.0.0.5 -p pool.ntp.org" "before the default"
+printf '10.0.0.1 10.0.0.2\n10.0.0.3\n10.0.0.4\n10.0.0.5\n' > "$D"
+apply
+expect "-p 10.0.0.1 -p 10.0.0.2 -p 10.0.0.3 -p pool.ntp.org" "four in all"
+write 'ntp on\nserver a.example\nserver 10.0.0.1\n'
+apply
+expect "-p a.example -p 10.0.0.1 -p 10.0.0.2 -p 10.0.0.3" "behind those of the file"
+write 'ntp on\nserver a.example\n'
+use() { (umask 077 && printf "$1" > "$S/time-dhcp"); }
+use 'off\n'
+apply
+expect "-p a.example" "off"
+for text in 'on\n' 'off' 'no\n' ''; do
+	use "$text"
+	apply
+	expect "-p a.example -p 10.0.0.1 -p 10.0.0.2 -p 10.0.0.3" "not off: $text"
+done
+rm "$S/time-dhcp"
+printf '%s\n' 'a.example' '1.2.3' '1.2.3.4.5' '256.1.1.1' '1.2.3.4;reboot' '$(reboot)' '*' '-p' '0.0.0.0' '224.0.0.1' '::1' '10.0.0.9' > "$D"
+write 'ntp on\n'
+apply
+expect "-p 10.0.0.9 -p pool.ntp.org" "only addresses of hosts"
+mv "$D" "$r/elsewhere-ntp" && ln -s /elsewhere-ntp "$D"
+apply
+expect "-p pool.ntp.org" "a link"
+rm "$D"
+write 'ntp on\n'
+apply
+pkill -f "time watch" || :
+in_root /usr/lib/gluur/time watch &
+sleep 1
+echo 127.0.0.5 > "$D"
+until_page server 127.0.0.5
+sleep 6
+expect "-p 127.0.0.5 -p pool.ntp.org" "a change while it runs"
+rm "$D"
+echo "ok: the time servers of the router: after those of the file, before the default, four in all, only addresses, also when they change"
+
+step="from the browser"
+B=$S/clock
+echo 1700000000 > "$r/usr/share/gluur/date"
+write 'ntp off\n'
+apply
+until_page state off
+rm -f "$r/run/gluur-ntp/synced"
+give() { (umask 077 && printf -- "$1" > "$B"); }
+clock() { rm -f "$r/set"; in_root /usr/lib/gluur/time clock > "$work/said" 2>&1 || :; [ ! -e "$B" ] && [ ! -L "$B" ] || fail "$step: the file stays"; }
+for wrong in '' 'x\n' '-5\n' '1700000000\n' '1600000000\n' '4102444800\n' '1800000000.5\n' '1800000000 1\n' '999999999999999999999\n'; do
+	give "$wrong"
+	clock
+	[ ! -e "$r/set" ] || fail "$step: taken: $wrong"
+done
+give '1800000000\n'
+chmod 644 "$B"
+clock
+[ ! -e "$r/set" ] || fail "$step: readable by others"
+touch -d @1900000000 "$CLOCK"
+give '1800000000\n'
+clock
+[ "$(cat "$r/set")" = 1800000000 ] || fail "$step: $(cat "$r/set" "$work/said")"
+until_page server browser
+[ "$(page state)" = off ] && [ -n "$(page checked)" ] && [ "$(stat -c %a "$PAGE")" = 644 ] || fail "$step: $(cat "$PAGE")"
+[ "$(stored)" != 1900000000 ] || fail "$step: the wrong time of before stays stored"
+write 'ntp on\nserver 127.0.0.9\n'
+apply
+until_page state waiting
+sleep 1
+[ "$(page server)" = browser ] || fail "$step: gone with the next change: $(cat "$PAGE")"
+write 'ntp on\nserver 127.0.0.5\n'
+apply
+until_page server 127.0.0.5
+sleep 0.5
+[ -e "$r/run/gluur-ntp/synced" ] || fail "$step: no note of the time server"
+write 'ntp off\n'
+apply
+until_page state off
+give '1800000000\n'
+clock
+[ ! -e "$r/set" ] || fail "$step: after a time server"
+in_root /usr/lib/gluur/time stop
+echo "ok: the time of the browser: once, only if sensible and no time server has set the clock; the page says so"
+

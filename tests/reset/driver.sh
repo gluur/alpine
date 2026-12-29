@@ -93,6 +93,7 @@ close_place() {
 	fi
 	$B rm -rf "$AT"
 }
+forget_drive() { step "mark"; echo default > "$WORK/mark"; }
 erase_images() { find "$WORK/images" -mindepth 1 -delete; }
 
 # shellcheck source=rootfs/usr/lib/gluur/reset.sh

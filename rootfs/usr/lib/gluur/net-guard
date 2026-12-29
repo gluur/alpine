@@ -26,7 +26,7 @@ release() {
 	[ -e $ACTIVE ] || return 0
 	"$LIB/eth" stop
 	# The server's own user has to make this file.
-	rm -f $NAMES/resolv.conf $ACTIVE
+	rm -f $NAMES/resolv.conf $NAMES/ntp $ACTIVE
 }
 
 case "${1:-}" in

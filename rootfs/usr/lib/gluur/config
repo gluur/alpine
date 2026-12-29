@@ -170,8 +170,10 @@ apply_hostname() {
 
 case "${1:-}" in
 start)
-	# The roles of the server go through the first two.
 	[ -d "$gluur_state" ] || (umask 022 && mkdir -p "$gluur_state")
+	# Only root may look into it. Each role of the server gets its own folder in it as its whole file system, so none
+	# goes through. At each start, because older versions left it open.
+	{ chown 0:0 "$gluur_state" && chmod 700 "$gluur_state"; } 2> /dev/null || say "the state folder stays readable for others"
 	mkdir -p "$OUT"
 	if [ -e "$LOST" ]; then
 		# There may be users that cannot be read now.

@@ -25,11 +25,14 @@ word() { sed -n "s/.*$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 
 on_trial() { [ "$(word 'gluur\.start')" = trial ]; }
 
-# The next start could bring another system, which does not know the wish.
+# The next start could bring another system, which does not know the wish. "usb" is only the wish for the drive.
 is_busy() {
 	running=$(word 'gluur\.system')
-	[ "$(gluur-card mark 2> /dev/null | cut -d ' ' -f 2-)" != "${running:-none} no" ] ||
-		pgrep -f '^[^ ]+ role update( |$)' > /dev/null
+	case "$(gluur-card mark 2> /dev/null | cut -d ' ' -f 2-)" in
+	"${running:-none} no" | "${running:-none} usb") ;;
+	*) return 0 ;;
+	esac
+	pgrep -f '^[^ ]+ role update( |$)' > /dev/null
 }
 
 # A card in a board with eMMC can appear a moment after the start.
@@ -67,6 +70,28 @@ close_place() {
 hide_place() { [ "$opened" != "${DISK}p3" ] || hide_node "$opened"; }
 
 erase_images() { /usr/lib/gluur/data erase-images; }
+
+# The boot loader must not open the USB drive any more. The kept system stays the same.
+no_drive() {
+	read -r _ kept once <<-END
+		$(gluur-card mark 2> /dev/null)
+	END
+	[ "$once" != usb ] || gluur-card mark "$kept" no
+}
+
+forget_drive() { no_drive && gluur-card idle default; }
+
+# Before the restart: the reset wins over the drive, however that was asked for.
+no_drive_now() {
+	rm -rf "${STATE:?}/system/usb-drive-now"
+	if [ -e /boot/usb-drive ]; then
+		mount -o remount,rw /boot
+		rm -f /boot/usb-drive
+		sync
+		mount -o remount,ro /boot
+	fi
+	[ ! -e /boot/usb-drive ] && no_drive
+}
 
 # Whether the settings are where this erases them: gluur.conf can name other folders. One with a mistake in it
 # counts as none, so that a reset can help.
@@ -114,6 +139,7 @@ take() {
 	is_there "$WISH" || return 0
 	[ -e $CAN ] || { refuse "it is not possible in this system"; return; }
 	! is_busy || { refuse "an update is not over yet"; return; }
+	no_drive_now || { refuse "the wish for the USB drive cannot be removed"; return; }
 	take_wish || return
 	start-stop-daemon --start --background --exec /usr/lib/gluur/factory-reset -- restart
 }
@@ -121,6 +147,7 @@ take() {
 restart() {
 	sleep 2
 	! is_busy || { refuse "an update has begun"; return; }
+	no_drive_now || { refuse "the wish for the USB drive cannot be removed"; return; }
 	say "the device restarts, and then the settings are erased"
 	reboot
 }

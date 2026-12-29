@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026, The Gluur authors
 # The factory reset, in folders: with the power cut before each single step, and what the system does around it.
-# Needs Linux with BusyBox, "mountpoint" and "pgrep". No root rights, no QEMU. A few minutes.
+# Needs Linux with BusyBox, "mountpoint", "pgrep" and a C compiler (CC). No root rights, no QEMU. Half a minute.
+#
+#   run.sh [GROUP]    erase, images, file, both: cuts, for each way to ask. wishes: when there is no reset.
+#                     device: the real program. Without a GROUP all run side by side, each in a folder of its own.
 #
 # It does not show what a file system does with a write that was not finished: the test in QEMU is
 # images/nanokvm/tests/reset.py of gluur/gluur.
@@ -10,6 +13,18 @@
 set -eu
 umask 022
 here=$(cd "$(dirname "$0")" && pwd)
+group=${1:-}
+if [ -z "$group" ]; then
+	all=
+	for g in erase images file both wishes device; do
+		"$here/run.sh" $g &
+		all="$all $!"
+	done
+	bad=0
+	for one in $all; do wait "$one" || bad=1; done
+	[ $bad = 0 ] && echo "ok: all groups"
+	exit $bad
+fi
 LIB=$here/../../rootfs/usr/lib/gluur
 export LIB
 top=$(mktemp -d "${TMPDIR:-/tmp}/reset-test.XXXXXX")
@@ -25,7 +40,8 @@ old_device() { # wish, or nothing
 	chmod 700 "$WORK/base/state/system"
 	cd "$WORK/base"
 	mkdir -p state/net versions/0.9/bin ssh misc log board seedrng lost+found "own folder"
-	for f in state/web/auth.toml state/net/wifi state/system/root-password state/.hidden versions/0.9/bin/gluur versions/current versions/retired.new \
+	echo 15 > "$WORK/mark"
+	for f in state/system/time-dhcp state/system/clock state/system/usb-drive-minutes state/system/usb-drive-now state/web/auth.toml state/net/wifi state/system/root-password state/.hidden versions/0.9/bin/gluur versions/current versions/retired.new \
 		ssh/ssh_host_ed25519_key hostname mac mdns-name gluur.conf misc/shutdowntime log/start-0001.txt server-hung "own folder/a b" .hidden \
 		board/hw seedrng/seed.credit; do
 		echo "$f" > "$f"
@@ -33,7 +49,7 @@ old_device() { # wish, or nothing
 	ln -s state/web link
 	echo "old key" > versions/retired
 	chmod 640 versions/retired
-	for f in fip.bin uEnv.txt no-wifi no-hw-pins authorized_keys hostname resolv.conf eth.nodhcp ethmac; do echo $f > "$WORK/p1/$f"; done
+	for f in fip.bin uEnv.txt no-wifi no-hw-pins authorized_keys hostname resolv.conf eth.nodhcp ethmac usb-drive; do echo $f > "$WORK/p1/$f"; done
 	echo '[admin]' > "$WORK/p3/gluur.toml"
 	echo a > "$WORK/images/a.iso"
 	echo b > "$WORK/images/folder/b.iso"
@@ -54,7 +70,7 @@ take() { run take; [ $status = 0 ] || fail "the wish is not taken"; }
 
 # Everything but the wish, and the partitions as they are
 picture() {
-	(cd "$WORK" && find base p1 p3 images ! -iname 'factory-reset*' ! -type d -exec sh -c 'for f; do echo "$f $(stat -c %a "$f") $(cksum < "$f" 2> /dev/null)"; done' _ {} + | sort)
+	(cd "$WORK" && find base p1 p3 images mark ! -iname 'factory-reset*' ! -type d -exec sh -c 'for f; do echo "$f $(stat -c %a "$f") $(cksum < "$f" 2> /dev/null)"; done' _ {} + | sort)
 }
 all_is_there() { [ "$(picture)" = "$before" ]; }
 wish_is_there() { [ -e "$WORK/base/state/system/factory-reset" ] && [ -e "$WORK/base/state/system/factory-reset.version" ]; }
@@ -88,7 +104,15 @@ in_order() {
 
 # --- the power goes before each step
 number=0
-for way in "erase|kept" "erase images|erased" "file|kept" "file and wish|erased"; do
+case $group in
+erase) way="erase|kept" ;;
+images) way="erase images|erased" ;;
+file) way="file|kept" ;;
+both) way="file and wish|erased" ;;
+wishes | device) way= ;;
+*) echo "usage: $0 [erase|images|file|both|wishes|device]" >&2; exit 2 ;;
+esac
+if [ -n "$way" ]; then
 	# Once each step, and then every fifth one with more cuts in the starts after it
 	for again in 0 3; do
 		n=0
@@ -127,6 +151,7 @@ for way in "erase|kept" "erase images|erased" "file|kept" "file and wish|erased"
 			run start
 			[ $status = 0 ] || fail "$what: status $status"
 			is_erased "${way#*|}"
+			[ "$(cat "$WORK/mark")" = default ] || fail "$what: the time of the USB drive"
 			# A new owner: nothing happens to the new settings.
 			mkdir -p "$WORK/base/state/system"
 			echo new > "$WORK/base/state/new"
@@ -138,8 +163,18 @@ for way in "erase|kept" "erase images|erased" "file|kept" "file and wish|erased"
 		is_erased "${way#*|}"
 		[ $n -gt 40 ] || fail "$what: only $n steps"
 	done
-done
-echo "ok: the power is cut $number times, before each step of a reset: all is there with the wish, or all is erased at the next start"
+	echo "ok: ${way%|*}: the power is cut $number times, before each step of a reset: all is there with the wish, or all is erased at the next start"
+	exit 0
+fi
+
+nothing() { # text
+	what=$1
+	all_is_there || fail "$what: something is erased"
+	no_wish || fail "$what: the wish is still there"
+}
+W=$WORK/base/state/system/factory-reset
+
+if [ "$group" = wishes ]; then
 
 # --- while the wish is taken
 n=0 what="the wish is taken"
@@ -158,12 +193,6 @@ done
 echo "ok: a cut before the system took the wish: nothing is erased, and the wish is gone"
 
 # --- no reset
-nothing() { # text
-	what=$1
-	all_is_there || fail "$what: something is erased"
-	no_wish || fail "$what: the wish is still there"
-}
-W=$WORK/base/state/system/factory-reset
 for script in ": > \$W" "printf erase > \$W" "printf 'erase\n\n' > \$W" "echo 'erase all' > \$W" "echo 'erase images ' > \$W" "echo ERASE > \$W" \
 	"head -c 100000 /dev/zero > \$W" "printf 'erase\0\n' > \$W" "echo erase > \$W; chmod 644 \$W" "echo erase > \$W.x; mv \$W.x \$W.y; ln -s \$W.y \$W" "mkdir \$W; echo erase > \$W/a"; do
 	for when in take start; do
@@ -235,22 +264,33 @@ run start
 [ $status = 0 ] && [ ! -e "$WORK/base/state.old" ] && [ ! -e "$WORK/base/hostname" ] || fail "without versions and partitions"
 echo "ok: a new card with the file, and a device without versions of the server"
 
+	exit 0
+fi
+
 # --- "factory-reset" itself, in copies of the scripts with other paths. Stand-ins for what needs a real card.
 R=$WORK/root
-new_machine() { # words for Linux, what the mark says
+${CC:-cc} -O2 -Wall -Wextra -Werror -o "$top/gluur-card" "$here/../../tools/card.c"
+card() { GLUUR_CARD=$R/disk "$top/gluur-card" "$@"; }
+says() { card mark | cut -d ' ' -f 2-; }
+new_machine() { # words for Linux, what the mark says: a system and no, yes or usb, or nothing
 	old_device ''
-	mkdir -p "$R/lib" "$R/run" "$R/etc/conf.d" "$R/var/lib" "$R/proc" "$R/sys/class/block/mmcblk0p1" "$R/sys/class/block/mmcblk0p3" "$R/bin" "$R/dev"
+	mkdir -p "$R/lib" "$R/run" "$R/etc/conf.d" "$R/var/lib" "$R/proc" "$R/sys/class/block/mmcblk0p1" "$R/sys/class/block/mmcblk0p3" "$R/bin" "$R/dev" "$R/boot"
 	for f in "$LIB"/*; do
 		sed -e "s,/usr/lib/gluur,$R/lib,g" -e "s,/var/lib/gluur,$WORK/base,g" -e "s,/proc/cmdline,$R/proc/cmdline,g" -e "s,/dev/kmsg,/dev/null,g" -e "s,\"/dev/,\"$R/dev/,g" \
-			-e "s,/etc/,$R/etc/,g" -e "s,/run/,$R/run/,g" -e "s,/sys/,$R/sys/,g" "$f" > "$R/lib/${f##*/}"
+			-e "s,/etc/,$R/etc/,g" -e "s,/run/,$R/run/,g" -e "s,/sys/,$R/sys/,g" -e "s,/boot/,$R/boot/,g" "$f" > "$R/lib/${f##*/}"
 		chmod 755 "$R/lib/${f##*/}"
 	done
 	sed "s,/var/lib/gluur,$WORK/base,g" "$LIB/../../../etc/conf.d/gluur" > "$R/etc/conf.d/gluur"
-	rm "$WORK/base/gluur.conf"
+	rm "$WORK/base/gluur.conf" "$WORK/base/state/system/usb-drive-now"
 	echo 1.0 > "$R/etc/gluur-system-version"
 	echo "$1" > "$R/proc/cmdline"
-	echo "$2" > "$R/mark"
-	stub gluur-card "cat $R/mark"
+	truncate -s 64M "$R/disk"
+	case "$2" in
+	'') ;;
+	*usb) card mark "${2% *}" no && card drive && card idle 15 ;;
+	*) card mark "${2% *}" "${2#* }" && card idle 15 ;;
+	esac
+	stub gluur-card "GLUUR_CARD=$R/disk exec $top/gluur-card \"\$@\""
 	stub pgrep "[ -e $R/updates ]"
 	stub start-stop-daemon "echo \"\$*\" >> $R/did"
 	stub reboot "echo reboot >> $R/did"
@@ -258,7 +298,7 @@ new_machine() { # words for Linux, what the mark says
 	stub logger :
 	stub mknod :
 	# mount -t vfat -o WORDS /dev/mmcblk0pN FOLDER
-	stub mount "p=p\${5##*p}; echo \$p > $R/mounted; rmdir \$6; cp -a $WORK/\$p \$6"
+	stub mount "case \$2 in remount*) exit 0 ;; esac; p=p\${5##*p}; echo \$p > $R/mounted; rmdir \$6; cp -a $WORK/\$p \$6"
 	stub umount "p=\$(cat $R/mounted); rm -rf $WORK/\$p; cp -a \$1 $WORK/\$p; rm -rf \$1; mkdir \$1"
 	: > "$R/did"
 }
@@ -269,7 +309,7 @@ machine() {
 }
 KEPT='console=x gluur.system=a gluur.start=kept root=/dev/mmcblk0p2'
 
-new_machine "$KEPT" "7 a no"
+new_machine "$KEPT" "a no"
 before=$(picture)
 machine start
 what="a normal start"
@@ -288,7 +328,7 @@ what="the start after it"
 is_erased kept
 echo "ok: from the wish of the server to the new device, with the real program"
 
-for case in "gluur.start=kept|7 a yes|" "gluur.start=trial|7 b no|" "gluur.start=kept|7 a no|updates" "gluur.start=other|7 b no|" "gluur.start=kept|7 a usb|" "gluur.start=kept|0 - -|"; do
+for case in "gluur.start=kept|a yes|" "gluur.start=trial|b no|" "gluur.start=kept|a no|updates" "gluur.start=other|b no|" "gluur.start=other|b usb|" "gluur.start=kept||"; do
 	IFS='|' read -r words mark update <<-END
 		$case
 	END
@@ -301,7 +341,7 @@ for case in "gluur.start=kept|7 a yes|" "gluur.start=trial|7 b no|" "gluur.start
 	[ $status != 0 ] && [ ! -s "$R/did" ] || fail "$case: not refused"
 	nothing "$case"
 done
-new_machine "gluur.system=a gluur.start=trial" "7 a no"
+new_machine "gluur.system=a gluur.start=trial" "a no"
 machine start
 server_wish erase
 machine take
@@ -314,8 +354,44 @@ machine restart
 nothing "an update begins in the last moment"
 echo "ok: refused while an update is written, waits for its start or is on trial"
 
+# --- the USB drive
+new_machine "$KEPT" "a usb"
+machine start
+what="the drive and a reset"
+[ "$(says) $(card idle)" = "a usb 15" ] || fail "$what: a normal start changes the mark: $(card mark)"
+echo open > "$WORK/base/state/system/usb-drive-now"
+: > "$R/boot/usb-drive"
+server_wish erase
+machine take
+[ $status = 0 ] && [ "$(says) $(card idle)" = "a no 15" ] && [ ! -e "$R/boot/usb-drive" ] && [ ! -e "$WORK/base/state/system/usb-drive-now" ] ||
+	fail "$what: $status, the drive still opens: $(card mark)"
+card drive
+echo open > "$WORK/base/state/system/usb-drive-now"
+machine restart
+grep -qx reboot "$R/did" && [ "$(says)" = "a no" ] && [ ! -e "$WORK/base/state/system/usb-drive-now" ] || fail "$what: the drive was asked for in the last moment"
+machine start
+is_erased kept
+[ "$(says) $(card idle)" = "a no " ] || fail "$what: the mark afterwards: $(card mark) $(card idle)"
+new_machine "$KEPT" "b usb"
+: > "$WORK/p1/factory-reset"
+machine start
+is_erased kept
+[ "$(says) $(card idle)" = "b no " ] || fail "$what, by the file: $(card mark) $(card idle)"
+new_machine "$KEPT" "a usb"
+machine start
+chmod 400 "$R/disk"
+server_wish erase
+before=$(picture)
+machine take
+[ $status != 0 ] && [ ! -s "$R/did" ] || fail "$what: the mark cannot be changed, but it restarts"
+nothing "$what: the mark cannot be changed"
+take_line=$(grep -n 'factory-reset take' "$LIB/system-apply" | cut -d : -f 1)
+drive_line=$(grep -n 'usb-drive now' "$LIB/system-apply" | tail -n 1 | cut -d : -f 1)
+[ "$take_line" -lt "$drive_line" ] || fail "system-apply asks for the drive before the reset"
+echo "ok: a reset wins over the USB drive, in the mark and as a file. Its time is the default again, and the same system is kept"
+
 for conf in "gluur_state=/data/state" "gluur_versions=/data/versions" "gluur_system="; do
-	new_machine "$KEPT" "7 a no"
+	new_machine "$KEPT" "a no"
 	echo "$conf" > "$WORK/base/gluur.conf"
 	before=$(picture)
 	machine start
@@ -325,7 +401,7 @@ for conf in "gluur_state=/data/state" "gluur_versions=/data/versions" "gluur_sys
 	[ $status != 0 ] || fail "$conf: taken"
 	nothing "$conf"
 done
-new_machine "$KEPT" "7 a no"
+new_machine "$KEPT" "a no"
 echo "if (" > "$WORK/base/gluur.conf"
 : > "$WORK/p1/factory-reset"
 machine start
@@ -333,7 +409,7 @@ what="gluur.conf with a mistake"
 [ $status = 0 ] || fail "$what: $status"
 is_erased kept
 for other in "$R/etc/gluur-system-version" "$R/run/gluur-state-lost"; do
-	new_machine "$KEPT" "7 a no"
+	new_machine "$KEPT" "a no"
 	if [ -e "$other" ]; then rm "$other"; else : > "$other"; fi
 	before=$(picture)
 	machine start
@@ -342,7 +418,7 @@ done
 echo "ok: not possible with settings in another place, without a version or without the partition; a damaged gluur.conf does not prevent it"
 
 # --- the folders after it are those of a new card
-new_machine "$KEPT" "7 a no"
+new_machine "$KEPT" "a no"
 : > "$WORK/p3/factory-reset"
 # shellcheck disable=SC2016 # no variables here
 sed -i -e 's/{ there || make; } .* "$DEV" $DIR; then/true; then/' -e 's/! mountpoint -q $DIR || return 0/:/' "$R/lib/state"
@@ -359,7 +435,7 @@ echo "ok: \"state\" does the reset first, and then makes the folders as on a new
 
 # --- the images, in "data": in the device and on a card of ours. Here p1 is the only partition of that card.
 images() { # label
-	new_machine "$KEPT" "7 a no"
+	new_machine "$KEPT" "a no"
 	mkdir -p "$R/sys/class/block/mmcblk0p9" "$R/sys/class/block/mmcblk0/device" "$R/sys/class/block/mmcblk1/device" "$R/sys/class/block/mmcblk1p1"
 	echo MMC > "$R/sys/class/block/mmcblk0/device/type"
 	echo SD > "$R/sys/class/block/mmcblk1/device/type"

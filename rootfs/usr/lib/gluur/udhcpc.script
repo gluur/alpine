@@ -7,6 +7,16 @@
 set -f # the lists below are split at spaces, but are no file patterns
 
 METRIC=200
+# For "time": the time servers of the router, one address a line. The server writes it too, when it manages the network.
+NTP=/run/gluur-net/ntp
+
+time_servers() {
+	rm -f $NTP.new
+	[ -n "$ntpsrv" ] || { rm -f $NTP; return; }
+	mkdir -p "${NTP%/*}"
+	# The folder can belong to the user of the server: "-C" does not write through a link that it left.
+	(set -C && umask 022 && printf '%s\n' "$ntpsrv" | tr ' ' '\n' > $NTP.new) && mv -f -T $NTP.new $NTP
+}
 
 addresses() { ip -4 addr show dev "$interface" | awk '$1 == "inet" { print $2 }'; }
 
@@ -61,6 +71,7 @@ name_servers() {
 case ${1:-} in
 deconfig)
 	keep_only ''
+	rm -f $NTP
 	ip link set dev "$interface" up
 	/usr/lib/gluur/resolv < /dev/null
 	;;
@@ -68,6 +79,7 @@ bound | renew)
 	set_address
 	set_routes
 	name_servers | /usr/lib/gluur/resolv
+	time_servers
 	;;
 esac
 exit 0
