@@ -1084,6 +1084,27 @@ done
 rm -rf "$work/clean"
 echo "ok: config: runs the program when the partition is mounted, closes the setup when it is not; applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
 
+# --- The version in the start messages, before anything is mounted
+new_root
+hello() { # version, manifest, what it says
+	rm -f "$r/etc/gluur-system-version" "$r/usr/share/gluur/manifest.txt"
+	mkdir -p "$r/usr/share/gluur"
+	[ "$1" = - ] || printf '%s\n' "$1" > "$r/etc/gluur-system-version"
+	[ "$2" = - ] || printf '%b' "$2" > "$r/usr/share/gluur/manifest.txt"
+	said=$(in_root /usr/lib/gluur/hello 2>&1) || fail "hello: $1, $2: ends with an error"
+	[ "$said" = "$3" ] || fail "hello: $1, $2: $said"
+}
+hello 0.1.0-rc.7 'Gluur image\nfor: NanoKVM Cube, NanoKVM PCIe\nversion: 9\n' "Gluur 0.1.0-rc.7 for NanoKVM Cube and NanoKVM PCIe"
+hello 1.2.3 'Gluur image\nfor: NanoKVM Lite\n' "Gluur 1.2.3 for NanoKVM Lite"
+hello 1.2.3 'x\nfor: A, B, C\n' "Gluur 1.2.3 for A, B and C"
+hello 1.2.3 'Gluur image\n' "Gluur 1.2.3"
+hello 1.2.3 - "Gluur 1.2.3"
+hello - 'for: NanoKVM Lite\n' ""
+hello "" 'for: NanoKVM Lite\n' ""
+[ "$(grep '^::sysinit:' "$r/etc/inittab" | grep -A1 'gluur/hello$')" = "::sysinit:/usr/lib/gluur/hello
+::sysinit:/sbin/openrc sysinit" ] || fail "hello: init does not run it right before OpenRC"
+echo "ok: the start messages begin with the version and the boards"
+
 # --- SSH, with the real sshd
 new_root
 mkdir -p "$r/var/empty"

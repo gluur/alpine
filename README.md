@@ -299,7 +299,9 @@ package is needed.
 ## Login text
 
 `/etc/motd` is shown after a login over SSH, `/etc/issue` before one on the serial port. Both are
-plain ASCII. `/etc/profile.d/gluur-prompt.sh` makes the prompt: the name of the device in black on yellow, or plain in a terminal without colour.
+plain ASCII. `/usr/lib/gluur/hello` makes a line such as `Gluur 0.1.0 for NanoKVM Cube and NanoKVM PCIe`, from
+`/etc/gluur-system-version` and the manifest of the image. It is the first line of the system on the port of the start messages,
+before OpenRC says its own, and it is above `/etc/issue` on the serial port. `/etc/profile.d/gluur-prompt.sh` makes the prompt: the name of the device in black on yellow, or plain in a terminal without colour.
 
 ## Finding the device
 
