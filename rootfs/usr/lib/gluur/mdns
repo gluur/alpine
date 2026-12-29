@@ -14,6 +14,10 @@ CONF=/run/gluur-avahi.conf
 NAME=/run/gluur-name # the complete name that is announced now, for the display
 STORED=/var/lib/gluur/mdns-name
 STEP=30 # seconds between two looks at the name
+FOR=/run/gluur-mdns-for # while the service is on: the owner's name that it was started with, or nothing
+LOCK=/run/gluur-mdns-lock # for one start or stop at a time
+HEARS=/run/gluur-mdns-hears # locked as long as "listen" runs
+WATCHES=/run/gluur-mdns-remember.pid
 gluur_listen=
 # shellcheck disable=SC1091
 . /etc/conf.d/gluur
@@ -113,23 +117,56 @@ remember() {
 	done
 }
 
-case "${1:-}" in
-start)
-	! $avahi -c 2> /dev/null || exit 0
+start() {
+	! $avahi -c 2> /dev/null || return 0
 	rm -f $NAME
 	settings "$(wanted)"
-	($avahi -f $CONF 2>&1 | listen) < /dev/null > /dev/null 2>&1 &
-	owners_name || remember < /dev/null > /dev/null 2>&1 &
-	;;
-stop)
+	if owners_name; then hostname > $FOR; else : > $FOR; fi
+	(exec 5> $HEARS; flock 5; $avahi -f $CONF 2>&1 5>&- | listen) < /dev/null > /dev/null 2>&1 6>&- &
+	! owners_name || return 0
+	# In a shell of its own: BusyBox keeps the lock open in a function that closes it.
+	(remember) < /dev/null > /dev/null 2>&1 6>&- &
+	echo $! > $WATCHES
+}
+
+# Waits until avahi has taken the old name back and "listen" has removed it.
+stop() {
+	kill_pidfile $WATCHES
 	rm -f $CONF
 	! $avahi -c 2> /dev/null || $avahi -k
+	(
+		exec 5> $HEARS
+		tries=0
+		until flock -n 5; do
+			tries=$((tries + 1))
+			[ $tries -le 25 ] || exit 1
+			sleep 0.2
+		done
+	)
+}
+
+exec 6> $LOCK
+flock 6
+case "${1:-}" in
+start) start ;;
+stop)
+	rm -f $FOR
+	stop
+	;;
+change)
+	# After a change of the hostname. If the service is off, its start finds the new one.
+	[ -e $FOR ] || exit 0
+	now=
+	! owners_name || now=$(hostname)
+	if [ "$(cat $FOR)" = "$now" ] && $avahi -c 2> /dev/null; then exit 0; fi
+	stop || echo "mDNS: the old name does not end" >&2
+	start
 	;;
 reload)
 	! $avahi -c 2> /dev/null || $avahi -r
 	;;
 *)
-	echo "usage: $0 start|stop|reload" >&2
+	echo "usage: $0 start|stop|change|reload" >&2
 	exit 2
 	;;
 esac

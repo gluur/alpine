@@ -1,7 +1,26 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # The hostname and the fixed MAC address of eth0, both from the chip's number.
+#
+# identity        at the start of the system
+# identity name   after a change of "hostname" in the state folder, from
+#                 "system-apply": the hostname and the name for mDNS, and
+#                 nothing at eth0. Without a valid name in the file it is again
+#                 the one from the chip's number.
+#
+# Not to be mixed up: /run/gluur-hostname has the name that the owner chose, and
+# nothing else. /run/gluur-hostname-default has "default NAME", which "mdns"
+# announces when nobody chose one; for the server, which knows from this file
+# that a name can be chosen here.
 . /usr/lib/gluur/common.sh
+umask 022
+gluur_state=/var/lib/gluur/state
+# shellcheck disable=SC1091
+. /etc/conf.d/gluur
+CHOSEN=/run/gluur-hostname # by the owner, checked
+STORED=/var/lib/gluur/hostname
+MAC=/var/lib/gluur/mac
+DEFAULT=/run/gluur-hostname-default
 
 # Four hexadecimal digits that stay the same for this board, from the chip's
 # number. Upstream derives the MAC address from the same digits. Empty if the
@@ -13,20 +32,67 @@ uid_hash() {
 
 hash=$(uid_hash)
 
-set_hostname() {
-	prefix=$(first_line "/boot/hostname.prefix")
-	# From the configuration partition, checked there
-	new=$(first_line "/run/gluur-hostname")
-	[ -n "$new" ] || new=$(first_line "/boot/hostname")
-	stored=/var/lib/gluur/hostname
-	old=$(first_line $stored)
-	[ -n "$new" ] || [ -z "$hash" ] || new=${prefix:-gluur}-$hash
-	new=${new:-${old:-gluur}}
-	hostname "$new"
-	[ "$old" = "$new" ] || put "$new" $stored
+# A power cut leaves the old or the new one.
+replace() { put "$1" "$2.new" && mv "$2.new" "$2"; }
+
+owners_name() {
+	name=$(first_line $CHOSEN)
+	[ -n "$name" ] || name=$(first_line /boot/hostname)
+	echo "$name"
+}
+
+# The four digits at the end of a stored name that was made here. The owner's
+# own name may end like that too, and does not count.
+own_digits() {
+	[ -z "$(owners_name)" ] || return 0
+	name=$(first_line $STORED)
+	digits=${name#"${prefix:-gluur}-"}
+	[ "$digits" = "$name" ] || echo "$digits" | grep -xE '[0-9a-f]{4}'
+}
+
+# Without the chip's number: the digits of the address of the last start.
+mac_digits() { first_line $MAC | sed -n 's/^48:da:35:6f:\([0-9a-f][0-9a-f]\):\([0-9a-f][0-9a-f]\)$/\1\2/p'; }
+
+# "last": the stored name counts when there is nothing better. Not after a
+# change, because then it is the one that the owner does not want any more.
+own_name() { # last or not
+	digits=${hash:-$(mac_digits)}
+	old=
+	[ "$1" != last ] || old=$(first_line $STORED)
+	if [ -n "$digits" ]; then echo "${prefix:-gluur}-$digits"; else echo "${old:-gluur}"; fi
+}
+
+set_hostname() { # last or not
+	new=$(owners_name)
+	[ -n "$new" ] || new=$(own_name "$1")
+	is_set=0
+	[ "$(hostname)" = "$new" ] || hostname "$new" || is_set=1
 	# /etc/hosts is a link to it.
-	printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n127.0.1.1\t%s\n' "$new" > /run/gluur-hosts
+	printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n127.0.1.1\t%s\n' "$new" > /run/gluur-hosts.new && mv /run/gluur-hosts.new /run/gluur-hosts
+	[ "$(first_line $STORED)" = "$new" ] || replace "$new" $STORED
 	echo "hostname: $new"
+	return $is_set
+}
+
+# What "wanted" in "mdns" takes without a chosen name. Another device can have
+# "gluur", and then it is "gluur-2": the server expects that.
+write_default() {
+	name=$(first_line /boot/hostname)
+	[ -n "$name" ] || [ -z "$prefix" ] || name=$(own_name last)
+	is_hostname "$name" || name=gluur
+	replace "default $name" $DEFAULT
+}
+
+# What the state folder says now. A damaged file counts as none, as at the start.
+choose() {
+	file=$gluur_state/system/hostname
+	name=
+	if [ -e "$file" ] || [ -L "$file" ]; then
+		[ -L "$file" ] || [ ! -f "$file" ] || [ "$(stat -c %s "$file")" -gt 100 ] || name=$(cat "$file")
+		[ -z "$name" ] || is_hostname "$name" || name=
+		[ -n "$name" ] || echo "the hostname in the settings is empty or not valid, so the device takes its own" >&2
+	fi
+	if [ -z "$name" ]; then rm -f $CHOSEN; else replace "$name" $CHOSEN; fi
 }
 
 # The address for a start without the chip's number, so that a fault of a video
@@ -34,15 +100,14 @@ set_hostname() {
 # to the hostname, if that was made from the number. Then the one that eth0 has,
 # which the kernel may have made up.
 last_mac() {
-	last=$(first_line $kept) || last=
-	digits=$(first_line /var/lib/gluur/hostname | sed -n 's/^.*-\([0-9a-f]\{4\}\)$/\1/p')
+	last=$(first_line $MAC) || last=
+	digits=$(own_digits)
 	is_mac "$last" || [ -z "$digits" ] || last=48:da:35:6f:${digits%??}:${digits#??}
 	is_mac "$last" || last=$(first_line /sys/class/net/eth0/address)
 	echo "$last"
 }
 
 set_mac() {
-	kept=/var/lib/gluur/mac
 	# Upstream tests for eth.mac but reads ethmac.
 	mac=$(first_line "/boot/eth.mac") || mac=
 	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
@@ -57,7 +122,7 @@ set_mac() {
 				return 1
 			fi
 		fi
-		[ "$(first_line $kept)" = "$mac" ] || put "$mac" $kept
+		[ "$(first_line $MAC)" = "$mac" ] || replace "$mac" $MAC
 	fi
 	ip link set eth0 down
 	ip link set eth0 address "$mac"
@@ -65,5 +130,22 @@ set_mac() {
 	echo "eth0: $mac"
 }
 
-set_hostname
-set_mac
+prefix=$(first_line "/boot/hostname.prefix")
+case "${1:-start}" in
+start)
+	set_hostname last
+	write_default
+	set_mac
+	;;
+name)
+	before=$(hostname)
+	choose
+	said=$(set_hostname not) || exit 1
+	[ "$(hostname)" = "$before" ] || echo "$said"
+	/usr/lib/gluur/mdns change
+	;;
+*)
+	echo "usage: $0 [start|name]" >&2
+	exit 2
+	;;
+esac

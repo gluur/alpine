@@ -15,6 +15,12 @@ first_line() {
 	tr -d '\r' < "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e q
 }
 
+# A name for the device: one part of a name in DNS.
+is_hostname() {
+	case "$1" in '' | -* | *- | *[!A-Za-z0-9-]*) return 1 ;; esac
+	[ ${#1} -le 63 ]
+}
+
 is_mac() {
 	printf '%s\n' "$1" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
 }

@@ -147,8 +147,9 @@ sound() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 65536 ]; }
 apply_hostname() {
 	sound "$OUT/hostname" || return 1
 	name=$(cat "$OUT/hostname")
-	case "$name" in '' | -* | *- | *[!A-Za-z0-9-]*) return 1 ;; esac
-	[ ${#name} -le 63 ] && put "$name" /run/gluur-hostname
+	# Empty: the name from the chip's number, as without the file.
+	[ -n "$name" ] || return 0
+	is_hostname "$name" && put "$name" /run/gluur-hostname
 }
 
 case "${1:-}" in

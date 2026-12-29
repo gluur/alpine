@@ -35,7 +35,7 @@ end "no board"
 for type in alpha:cube beta:cube pcie:pcie; do
 	echo "${type%:*}" > /etc/kvm/hw
 	run; sleep 1
-	is "options for $type" "$(cat /runs)" "run --board nanokvm-${type#*:} --state /var/lib/gluur/state --listen 0.0.0.0:443 --network on --name-file /run/gluur-name --system-settings /var/lib/gluur/state/system --system-changed /usr/lib/gluur/system-changed --system-keys /boot/authorized_keys --versions /var/lib/gluur/versions --images /data/images"
+	is "options for $type" "$(cat /runs)" "run --board nanokvm-${type#*:} --state /var/lib/gluur/state --listen 0.0.0.0:443 --network on --name-file /run/gluur-name --hostname-file /run/gluur-hostname-default --system-settings /var/lib/gluur/state/system --system-changed /usr/lib/gluur/system-changed --system-keys /boot/authorized_keys --versions /var/lib/gluur/versions --images /data/images"
 	is "runs" "$(count)" 3
 	end "$type"
 done
