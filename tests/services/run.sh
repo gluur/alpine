@@ -901,7 +901,8 @@ conf_root
 conf "empty partition"
 runs "import " "without files"
 [ -z "$(ls "$r/card")" ] && [ ! -e "$r/writable" ] || fail "config: writes to a card without files"
-[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 755 700 " ] || fail "config: modes of the state"
+# Also a folder that an older version left open
+[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 700 700 " ] || fail "config: modes of the state"
 echo x > "$r/card/gluur.toml.example"
 conf "the example"
 [ ! -e "$r/writable" ] || fail "config: writes to a card with nothing but the example"
