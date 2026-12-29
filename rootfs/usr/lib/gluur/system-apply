@@ -195,6 +195,7 @@ now)
 	one_at_a_time || exit 1
 	status=0
 	set_password || status=1
+	[ $ended = no ] || /usr/lib/gluur/console end
 	set_keys || status=1
 	set_ssh 9>&- || status=1
 	[ $ended = no ] || end_sessions

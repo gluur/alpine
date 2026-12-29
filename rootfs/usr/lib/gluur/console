@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The login on the serial port UART1, for root with its password. The start
+# messages go there too, or to another port: that is up to the boot files of the card.
+#
+# console         waits for a login; init starts it again when it ends
+# console end     ends an open login, because the password is another one
+PORT=ttyS1
+PID=/run/gluur-console # getty, login and the shell are one process after another
+
+if [ "${1:-}" = end ]; then
+	read -r pid 2> /dev/null < $PID || exit 0
+	pkill -KILL -s "$pid"
+	exit 0
+fi
+# Linux makes this file for ports that are not there, too.
+while :; do
+	read -r type 2> /dev/null < /sys/class/tty/$PORT/type || type=0
+	[ "$type" = 0 ] || break
+	sleep 3600
+done
+echo $$ > $PID
+exec /sbin/getty -L 115200 $PORT vt100

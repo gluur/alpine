@@ -518,6 +518,106 @@ unshare -m chroot "$r" /usr/bin/env -i LD_PRELOAD=/alone.so /usr/lib/gluur/syste
 [ "$(readlink "/proc/$(pgrep -x sshd)/ns/mnt")" = "$(readlink /proc/self/ns/mnt)" ] || fail "$step: sshd has them too"
 echo "ok: start_ssh_once; sshd does not get the mounts of the server"
 
+# The login on the serial port. Only what init does is left out: it starts "console" again when it ends.
+step="serial port"
+mkfifo "$work/type"
+python3 "$(dirname "$0")/serial.py" "$work/line-is" "$work/type" "$work/line-seen" &
+for _ in $(seq 100); do [ ! -s "$work/line-is" ] || break; sleep 0.1; done
+: > "$r/dev/ttyS1"
+mount --bind "$(cat "$work/line-is")" "$r/dev/ttyS1"
+mkdir -p "$r/sys/class/tty/ttyS1"
+port() { echo "$1" > "$r/sys/class/tty/ttyS1/type"; }
+console() { while :; do echo x >> "$work/consoles"; in_root /usr/lib/gluur/console || :; sleep 0.5 || :; done; }
+types() { printf '%s\r' "$1" > "$work/type"; }
+fresh() { cp "$work/line-seen" "$work/before"; }
+sees() { # text that comes after the last "fresh", and seconds
+	for _ in $(seq $((${2:-10} * 10))); do
+		tail -c +$(($(stat -c %s "$work/before") + 1)) "$work/line-seen" > "$work/now-seen"
+		! grep -qF -- "$1" "$work/now-seen" || return 0
+		sleep 0.1
+	done
+	return 1
+}
+tries() { # user, password
+	fresh
+	types "$1"
+	sees "assword:" || fail "$step: no question for the password of $1: $(tail -n 5 "$work/line-seen" | cat -v)"
+	types "$2"
+}
+gets_in() { # A shell on this line, as root
+	tries root "$1"
+	sees "~#" || fail "$step: cannot log in: $(cat -v "$work/now-seen")"
+	fresh
+	# shellcheck disable=SC2016 # for the other shell
+	types 'echo "uid is $(id -u) on $(tty)"'
+	sees "uid is 0 on /dev/ttyS1" || fail "$step: no shell: $(cat -v "$work/now-seen")"
+}
+stays_out() {
+	tries "$1" "$2"
+	sees "Login incorrect" || fail "$step: $1 with the password $2: $(cat -v "$work/now-seen")"
+	! grep -qF '#' "$work/now-seen" || fail "$step: $1 is in with the password $2"
+	sees "login:" 15 || fail "$step: no question after a wrong password"
+}
+
+port 0 # a port that is not there
+console &
+sleep 1
+[ "$(wc -l < "$work/consoles")" = 1 ] && [ ! -s "$work/line-seen" ] || fail "$step: writes to a port that is not there"
+port 4
+pkill -f 'gluur/console$' && pkill -x sleep || :
+: > "$work/before"
+sees "login:" || fail "$step: no question: $(cat -v "$work/line-seen")"
+[ "$(grep -c "based on Alpine" "$work/line-seen")" = 1 ] || fail "$step: no name of the system: $(cat -v "$work/line-seen")"
+password_file '!'
+gives 0 changed
+for p in "" "*" "!" "x" "$P1"; do stays_out root "$p"; done
+for user in sshd gluur-web nobody none; do stays_out $user ""; done
+mv "$r/run/gluur-shadow" "$work/no-shadow"
+stays_out root ""
+mv "$work/no-shadow" "$r/run/gluur-shadow"
+echo "ok: the serial port asks for a login, and without a password nobody gets in"
+
+step="serial port, password"
+password_file "$H1"
+gives 0 changed
+stays_out root "$P2"
+gets_in "$P1"
+fresh; types "exit"
+sees "login:" || fail "$step: no question after the end"
+gets_in "$P1"
+gives 0 changed # the same one
+# shellcheck disable=SC2016
+{ fresh; types 'echo still $((1 + 1))'; }
+sees "still 2" || fail "$step: ends without a change"
+fresh; types 'sleep 600'
+password_file "$H2"
+gives 0 changed
+sees "login:" || fail "$step: the login stays after a change of the password"
+! pgrep -a -x sleep | grep -q "sleep 600" || fail "$step: a program of the login goes on"
+stays_out root "$P1"
+gets_in "$P2"
+wish off; gives 0 changed
+# shellcheck disable=SC2016
+{ fresh; types 'echo still $((1 + 2))'; }
+sees "still 3" || fail "$step: SSH off ends the login on the serial port"
+wish on
+password_file '!'
+fresh; changed || :
+sees "login:" || fail "$step: the login stays without a password"
+stays_out root "$P2"
+echo "ok: the serial port takes root's password; a new password ends an open login, and SSH off does not"
+
+step="serial port, wrong passwords"
+password_file "$H1"; gives 0 changed
+begin=$(date +%s) questions=$(wc -l < "$work/consoles")
+for i in 1 2 3 4 5 6 7 8 9; do stays_out root "wrong $i"; done
+took=$(($(date +%s) - begin))
+[ $took -ge 27 ] || fail "$step: 9 in $took s"
+gets_in "$P1"
+fresh; types exit; sees "login:" || fail "$step: no question"
+echo "ok: 9 wrong passwords on the serial port take $took s and $(($(wc -l < "$work/consoles") - questions)) new questions, then the right one works"
+keys; wish on; gives 0 changed
+
 # From one address now
 step="penalties"
 from_one() {

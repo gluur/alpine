@@ -10,6 +10,8 @@
 ::respawn:/usr/lib/gluur/system-apply serve
 # Reads what ntpd says. The service gluur-time starts one earlier.
 ::respawn:/usr/lib/gluur/time watch
+# The login on the serial port UART1.
+::respawn:/usr/lib/gluur/console
 
 ::ctrlaltdel:/sbin/reboot
 # From now on the guard waits three minutes, then it ends this by force.

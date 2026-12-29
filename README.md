@@ -42,8 +42,7 @@ is gone, run with `UPDATE_LOCK=1` and commit the new file.
 ## Login
 
 The archive holds no password, key or Wi-Fi network. Root is locked, also on the
-serial console, which only shows the start. Normal use
-needs no file on the card: the owner opens the web page.
+serial port. Normal use needs no file on the card: the owner opens the web page.
 
 SSH is off in a new device. The owner switches it on in the web page or on the
 configuration partition. Only root can log in, in one of these ways:
@@ -97,6 +96,18 @@ server starts become children of the server, and `sshd` must outlive it.
   the entry of the device is taken out of its list.
 - `/boot/start_ssh_once` starts SSH for one start of the device, or until somebody
   switches it on or off.
+
+### Serial port
+
+UART1 of the boards, `/dev/ttyS1` with 115200 baud, asks for a login. init starts `/usr/lib/gluur/console`, and that starts `getty`.
+
+- Only root can log in, with the password of the first administrator. As long as root has no password, nobody gets in. A key does not help here.
+- It does not depend on the switch for SSH. When the password changes or goes, an open login ends; when SSH is switched off, it stays.
+- After a wrong password `login` waits 3 seconds, and after the third one it starts again. There is no longer wait and no lock: whoever has the
+  wires has the device, and can take the card out as well.
+- The port must be free for this. If it is not there, `console` waits and does nothing.
+
+Which port Linux writes its own messages to is not decided here, but by the boot files of the card. The login is on UART1 in both cases.
 
 `gluur_system` in `/etc/conf.d/gluur` is the folder of these files. If it is
 empty, the server gets neither `--system-settings` nor `--system-changed`.
