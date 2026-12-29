@@ -54,7 +54,7 @@ board once, as upstream does.
   Before that, `kmod wifi` lets the bus of the Wi-Fi look for a chip once more. With Linux 5.10 it writes to `rescan` of its host in
   `/sys/class/mmc_host`, as the driver does. With Linux 7 it takes the driver off that slot and puts it back; it knows
   the slot by the property `no-sd` in the device tree, which that of the SD card does not have. If no card is there after
-  5 seconds, no Wi-Fi driver is loaded. **Not tried with a chip.**
+  5 seconds, no Wi-Fi driver is loaded. **Wi-Fi was not tried on a device yet.**
 - `state`, `data`: make partitions 8 and 9 of `/dev/mmcblk0`, their file systems and their entries behind the
   extended partition (305 MiB). Nothing writes to sector 0, to partitions 1 to 7, and to the place of the mark, but an update and `start_ssh_once`.
 - `config`: mounts partition 3, and removes imported files from it.
@@ -75,13 +75,12 @@ Power and reset are never pressed at the start:
   value. `out` means low, and low lets go of the button. The driver in both
   kernels (`gpio-dwapb`) writes the low level first and only then makes the line an
   output.
-- The pin selects 0x0300105C and 0x03001054 are 3 already: the source of U-Boot
-  writes that.
+- The pin selects 0x0300105C and 0x03001054 are 3 already: U-Boot writes that,
+  see `soc/sg200x/boot/board/cvi_board_init.c` in `gluur/gluur`.
 - The stock system makes the same writes in the same order at every start, on
   the Cube and on the PCIe card, and `tests/services` compares the two. The device tree of
   Linux 5.10 is the stock one, and that of Linux 7.3 is ours. Neither names any of these three pins.
-- 451 gets the level that the stock system gives it, and that was seen on a
-  running PCIe card.
+- 451 gets the level that the stock system gives it.
 
 Not measured: the levels at the connector, with our image or with the stock one.
 

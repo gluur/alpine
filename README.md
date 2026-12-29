@@ -4,14 +4,14 @@ It is a part of [Gluur](https://gluur.github.io), open source software to see an
 control a computer from a browser.
 
 > [!WARNING]
-> This is a test version. v0.1.0-rc.5 was tested on a NanoKVM PCIe on 2026-12-28, with the network and SSH.
+> This is a test version.
 
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
 userland and works with our Linux 7.3, our 5.10.276 and the vendor's 5.10.4.
 
 It also builds for 32-bit ARM, for the JetKVM and the Luckfox PicoKVM (Rockchip
-RV1106). That has only started in QEMU, see "Boards with the RV1106".
+RV1106). That was not tried on a device yet, see "Boards with the RV1106".
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
@@ -392,6 +392,7 @@ None is needed for normal use.
 |---|---|
 | `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
 | `no-wifi` | no Wi-Fi driver is loaded |
+| `usb-drive` | the boot loader opens the card as a USB drive, once, and removes the file. See the [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive) |
 | `eth.nodhcp`, `resolv.conf` | fixed address and name servers, for the time that the server does not manage the network |
 
 ## Configuration partition
@@ -483,7 +484,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
   "Configuration partition".
 - The small display shows the address and the state. A press on the button of the
   device wakes it and goes to the next page. `board` lets the display out of reset
-  and loads its I2C bus, `/dev/i2c-5`. It was seen working on a NanoKVM Cube and a NanoKVM PCIe.
+  and loads its I2C bus, `/dev/i2c-5`.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
   `gluur-screen` 8106, `gluur-look` 8107.
@@ -494,7 +495,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 
 | Partition (MBR) | File system | Contents |
 |---|---|---|
-| 1, active, type 0x0C | FAT16 | `fip.bin`, `uEnv.txt`, optional `authorized_keys` and the flag files above |
+| 1, active, type 0x0C | FAT16 | `fip.bin`, `uEnv.txt`, `ver`, `manifest.txt`, optional `authorized_keys` and the flag files above |
 | 2 and 7 | squashfs | system a and b: this archive with the files under "Build" |
 | 3 | FAT16 `GLUUR` | settings, 16 MB |
 | 4 | | extended partition, from 305 MiB. The tables of partitions 5 to 9 are in its first 20 KB, 4 KB for each |
