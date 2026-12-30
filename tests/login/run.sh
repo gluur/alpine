@@ -521,6 +521,9 @@ echo "ok: start_ssh_once; sshd does not get the mounts of the server"
 # The login on the serial port. Only what init does is left out: it starts "console" again when it ends.
 step="serial port"
 mkfifo "$work/type"
+echo 1.2.3-test > "$r/etc/gluur-system-version"
+mkdir -p "$r/usr/share/gluur"
+printf 'Gluur image\nfor: Board A, Board B\n' > "$r/usr/share/gluur/manifest.txt"
 python3 "$(dirname "$0")/serial.py" "$work/line-is" "$work/type" "$work/line-seen" &
 for _ in $(seq 100); do [ ! -s "$work/line-is" ] || break; sleep 0.1; done
 : > "$r/dev/ttyS1"
@@ -568,6 +571,7 @@ pkill -f 'gluur/console$' && pkill -x sleep || :
 : > "$work/before"
 sees "login:" || fail "$step: no question: $(cat -v "$work/line-seen")"
 [ "$(grep -c "based on Alpine" "$work/line-seen")" = 1 ] || fail "$step: no name of the system: $(cat -v "$work/line-seen")"
+[ "$(tr -d '\r' < "$work/line-seen" | grep -cx "Gluur 1.2.3-test for Board A and Board B")" = 1 ] || fail "$step: no version: $(cat -v "$work/line-seen")"
 password_file '!'
 gives 0 changed
 for p in "" "*" "!" "x" "$P1"; do stays_out root "$p"; done

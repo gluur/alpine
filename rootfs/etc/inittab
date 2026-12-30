@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Before everything else, and once more if it should end; the second one waits.
 ::sysinit:/sbin/gluur-card guard &
+# The version, before OpenRC says its own.
+::sysinit:/usr/lib/gluur/hello
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default

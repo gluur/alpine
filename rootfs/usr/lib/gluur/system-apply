@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-3-Clause
-# Root's password and keys, SSH and the clock, as the files "root-password",
-# "authorized_keys", "ssh", "time" and "hostname" in the state folder say. The server writes
+# Root's password and keys, SSH, the clock and the USB drive, as the files
+# "root-password", "authorized_keys", "ssh", "time", "time-dhcp", "clock", "hostname",
+# "usb-drive-minutes" and "usb-drive-now" in the state folder say. The server writes
 # them, or the import from the configuration partition. They are checked here again.
 #
-# system-apply start   at the start of the system, without the clock and the name: see gluur-time and gluur-identity
+# system-apply start   at the start of the system, without the time servers and the name: see gluur-time and gluur-identity
 # system-apply now     after a change
 # system-apply serve   waits for "system-changed" and then does "now". What the
 #                      server starts becomes a child of the server, and sshd must not be one.
@@ -210,6 +211,9 @@ start)
 	set_password || status=1
 	set_keys || status=1
 	forget_old_keys || status=1
+	# A time that the page gave before the restart is old now.
+	rm -rf "$FROM/clock"
+	/usr/lib/gluur/usb-drive start 9>&- || :
 	/usr/lib/gluur/ssh start 9>&- || status=1
 	exit $status
 	;;
@@ -223,10 +227,12 @@ now)
 	[ $ended = no ] || end_sessions
 	# This says in the log what is wrong. It must not cost root its password, and
 	# that is what the server does after an error.
+	/usr/lib/gluur/time clock 9>&- || :
 	/usr/lib/gluur/time start 9>&- || :
 	# The same here: the server sees in /run/gluur-name what is announced.
 	/usr/lib/gluur/identity name 2>&1 9>&- | while IFS= read -r line; do say "$line"; done
 	set_card 9>&- || status=1
+	/usr/lib/gluur/usb-drive now 9>&- || :
 	exit $status
 	;;
 serve)

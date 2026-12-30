@@ -3,6 +3,8 @@
 //
 //   gluur-card mark                      prints NUMBER KEPT ONCE, such as "7 a no"; status 1 if both copies are damaged
 //   gluur-card mark KEPT ONCE            replaces the older copy, such as "mark b no"
+//   gluur-card idle [MINUTES]            prints or stores the time after which the USB drive closes: 0, 1, 5, 15 or 60
+//   gluur-card drive                     asks the boot loader for the USB drive at the next start; status 1 if not now
 //   gluur-card seen KEPT                 the kept system runs, and the note that the other one did not stay is not needed any more
 //   gluur-card link NUMBER START COUNT   adds logical partition 8 or 9, in sectors, behind the one before it
 //   gluur-card guard                     see guard() below
@@ -90,9 +92,21 @@ static void write_sector(int fd, uint32_t sector, const unsigned char *data)
 struct mark {
 	uint32_t n;
 	char kept; // 'a', 'b', or 0 if the copy does not count
-	int once;
+	int once; // one of ONCE
 	int tried; // the boot loader started the other system once, and nobody has written the mark since then
+	int idle; // gluur_page_idle, or -1 without it. Every write of the mark keeps it.
 };
+
+static const char *const ONCE[3] = {"no", "yes", "usb"};
+
+static int minutes(const char *text)
+{
+	static const char *const known[5] = {"0", "1", "5", "15", "60"};
+	for (int i = 0; i < 5; i++)
+		if (strcmp(text, known[i]) == 0)
+			return atoi(text);
+	return -1;
+}
 
 static uint32_t crc32(const unsigned char *data, size_t size)
 {
@@ -107,7 +121,7 @@ static uint32_t crc32(const unsigned char *data, size_t size)
 
 static struct mark decode(const unsigned char *block)
 {
-	struct mark m = {0, 0, 0, 0}, none = m;
+	struct mark m = {0, 0, 0, 0, -1}, none = m;
 	int version = 0, nothing = 0;
 	uint32_t sum = block[0] | block[1] << 8 | block[2] << 16 | (uint32_t)block[3] << 24;
 	if (crc32(block + 4, SECTOR - 4) != sum || block[SECTOR - 1] != 0)
@@ -124,7 +138,9 @@ static struct mark decode(const unsigned char *block)
 		else if (name == 10 && strncmp(line, "gluur_keep", name) == 0)
 			m.kept = strcmp(value, "a") == 0 || strcmp(value, "b") == 0 ? *value : 0;
 		else if (name == 10 && strncmp(line, "gluur_once", name) == 0)
-			m.once = strcmp(value, "yes") == 0, nothing = strcmp(value, "no") == 0;
+			m.once = strcmp(value, "yes") == 0 ? 1 : strcmp(value, "usb") == 0 ? 2 : 0, nothing = strcmp(value, "no") == 0;
+		else if (name == 15 && strncmp(line, "gluur_page_idle", name) == 0)
+			m.idle = minutes(value);
 		else if (name == 11 && strncmp(line, "gluur_tried", name) == 0)
 			m.tried = strcmp(value, "yes") == 0;
 	}
@@ -135,7 +151,7 @@ static struct mark decode(const unsigned char *block)
 // The mark that counts, and where the next one goes
 static struct mark read_mark(int fd, uint32_t *older)
 {
-	struct mark m[2] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+	struct mark m[2] = {{0, 0, 0, 0, -1}, {0, 0, 0, 0, -1}};
 	unsigned char block[SECTOR];
 	for (int i = 0; i < 2; i++)
 		if (read_sector(fd, PLACES[i], block) == 0)
@@ -146,27 +162,46 @@ static struct mark read_mark(int fd, uint32_t *older)
 	return m[newer];
 }
 
-static void write_copy(int fd, uint32_t place, uint32_t n, char kept, int once)
+static void write_copy(int fd, uint32_t place, struct mark m)
 {
 	unsigned char block[SECTOR] = {0};
-	snprintf((char *)block + 4, SECTOR - 4, "gluur_mark=1%cgluur_n=0x%x%cgluur_keep=%c%cgluur_once=%s", 0, n, 0, kept, 0, once ? "yes" : "no");
+	char *text = (char *)block + 4;
+	int used = snprintf(text, SECTOR - 4, "gluur_mark=1%cgluur_n=0x%x%cgluur_keep=%c%cgluur_once=%s", 0, m.n, 0, m.kept, 0, ONCE[m.once]) + 1;
+	if (m.idle >= 0)
+		used += snprintf(text + used, SECTOR - 4 - used, "gluur_page_idle=%d", m.idle) + 1;
+	if (m.tried)
+		snprintf(text + used, SECTOR - 4 - used, "gluur_tried=yes");
 	uint32_t sum = crc32(block + 4, SECTOR - 4);
 	for (int i = 0; i < 4; i++)
 		block[i] = sum >> 8 * i;
 	write_sector(fd, place, block);
 }
 
-static void write_mark(int fd, char kept, int once)
+// Replaces the older copy with this one. Its number is chosen here.
+static void store(int fd, struct mark next)
 {
 	uint32_t older;
 	struct mark now = read_mark(fd, &older);
 	if (now.n < LAST) {
-		write_copy(fd, older, now.n + 1, kept, once);
+		next.n = now.n + 1;
+		write_copy(fd, older, next);
 		return;
 	}
 	// The numbers begin again. After each of the two steps the old or the new mark counts.
-	write_copy(fd, older, 1, kept, once);
-	write_copy(fd, older == PLACES[0] ? PLACES[1] : PLACES[0], 2, kept, once);
+	next.n = 1;
+	write_copy(fd, older, next);
+	next.n = 2;
+	write_copy(fd, older == PLACES[0] ? PLACES[1] : PLACES[0], next);
+}
+
+// A new choice of the system: the note of the boot loader goes, and the time of the USB drive stays.
+static void write_mark(int fd, char kept, int once)
+{
+	struct mark next = read_mark(fd, NULL);
+	next.kept = kept;
+	next.once = once;
+	next.tried = 0;
+	store(fd, next);
 }
 
 static void put32(unsigned char *at, uint32_t value)
@@ -501,7 +536,8 @@ int main(int argc, char **argv)
 	if (strcmp(what, "answers") == 0 && argc == 4)
 		return answers(argv[2], atoi(argv[3])) ? 0 : connections(atoi(argv[3])) > MANY ? 3 : 1;
 	int marks = strcmp(what, "mark") == 0, links = strcmp(what, "link") == 0 && argc == 5;
-	int fd = open(disk(), (marks && argc == 2 ? O_RDONLY : O_RDWR) | O_CLOEXEC);
+	int idles = strcmp(what, "idle") == 0;
+	int fd = open(disk(), ((marks || idles) && argc == 2 ? O_RDONLY : O_RDWR) | O_CLOEXEC);
 	if (marks && argc == 2) {
 		if (fd < 0)
 			die(disk());
@@ -510,11 +546,34 @@ int main(int argc, char **argv)
 			puts("0 - -");
 			return 1;
 		}
-		printf("%u %c %s\n", m.n, m.kept, m.once ? "yes" : "no");
+		printf("%u %c %s\n", m.n, m.kept, ONCE[m.once]);
 	} else if (marks && argc == 4 && (strcmp(argv[2], "a") == 0 || strcmp(argv[2], "b") == 0) && (strcmp(argv[3], "yes") == 0 || strcmp(argv[3], "no") == 0)) {
 		if (fd < 0)
 			die(disk());
 		write_mark(fd, *argv[2], *argv[3] == 'y');
+	} else if (idles && (argc == 2 || (argc == 3 && minutes(argv[2]) >= 0))) {
+		if (fd < 0)
+			die(disk());
+		struct mark m = read_mark(fd, NULL);
+		if (m.kept == 0)
+			return 1;
+		// Only what differs is written. The rest of the mark stays as it is.
+		if (argc == 2 && m.idle >= 0)
+			printf("%d\n", m.idle);
+		else if (argc == 3 && m.idle != minutes(argv[2])) {
+			m.idle = minutes(argv[2]);
+			store(fd, m);
+		}
+	} else if (strcmp(what, "drive") == 0 && argc == 2) {
+		if (fd < 0)
+			die(disk());
+		// Not instead of a system that is to start once, and not into an update.
+		struct mark m = read_mark(fd, NULL);
+		if (m.kept == 0 || m.once == 1 || installs())
+			return 1;
+		m.once = 2;
+		m.tried = 0;
+		store(fd, m);
 	} else if (strcmp(what, "seen") == 0 && argc == 3 && (strcmp(argv[2], "a") == 0 || strcmp(argv[2], "b") == 0)) {
 		if (fd < 0)
 			die(disk());
@@ -527,7 +586,7 @@ int main(int argc, char **argv)
 			die(disk());
 		link_partition(fd, atoi(argv[2]), strtoul(argv[3], NULL, 10), strtoul(argv[4], NULL, 10));
 	} else {
-		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | seen a|b | link 8|9 START COUNT | guard | answers ADDRESS PORT\n");
+		fprintf(stderr, "usage: gluur-card mark [a|b yes|no] | idle [MINUTES] | drive | seen a|b | link 8|9 START COUNT | guard | answers ADDRESS PORT\n");
 		return 2;
 	}
 	return 0;

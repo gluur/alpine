@@ -8,6 +8,7 @@
 . /usr/lib/gluur/common.sh
 PORT=ttyS1
 ! is_rv1106 || PORT=ttyS2
+ISSUE=/run/gluur-issue
 PID=/run/gluur-console # getty, login and the shell are one process after another
 
 if [ "${1:-}" = end ]; then
@@ -22,4 +23,6 @@ while :; do
 	sleep 3600
 done
 echo $$ > $PID
-exec /sbin/getty -L 115200 $PORT vt100
+# The text above the login, with the version.
+{ /usr/lib/gluur/hello; cat /etc/issue; } > $ISSUE 2> /dev/null || ISSUE=/etc/issue
+exec /sbin/getty -L -f $ISSUE 115200 $PORT vt100

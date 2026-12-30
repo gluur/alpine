@@ -2,13 +2,13 @@
 
 Nothing here is new: every access below is one that the stock system makes too.
 
-> **Sensitive.** `board` drives **GPIO 503** (power button), **505** (reset
-> button; an input on alpha boards) and **451** (reset of the HDMI receiver, set to 1 on beta *and* pcie), at
+> **Sensitive.** `board` drives **GPIO A23** (power button), **A25** (reset
+> button; an input on alpha boards) and **B3** (reset of the HDMI receiver, set to 1 on beta *and* pcie), at
 > every start, as `S15kvmhwd` does. Nothing touches I2C 0x50 or 0x56, or the
 > registers 0x0300116C to 0x03001190.
 
 The server also uses the display (I2C bus 5, address 0x3D on the Cube, 0x3C on
-the PCIe card) and the button of the device. Both need what `board` does: GPIO 502
+the PCIe card) and the button of the device. Both need what `board` does: GPIO A22
 lets the display out of reset, and the module `i2c-gpio` makes bus 5. The button is
 key 431 of `gpio-keys` in our device tree. On an alpha board the display is on bus
 1, where the server does not look, so it stays dark.
@@ -27,17 +27,21 @@ The board type is in `/etc/kvm/hw`. "beta" is the Cube and the Lite.
 | 0x030010D0, D4, D8, DC, E0, E4 | 0 (SDIO) | | yes | |
 | 0x0300104C | 3 (GPIO) | | | yes |
 
+GPIO A23 is line 23 of block A. `board` finds the block by its label in `/sys/class/gpio/chip*`: A is
+`3020000.gpio`, B is `3021000.gpio` and E is `5021000.gpio`. Linux 7.3 gives no global numbers any more; the stock system
+knows these lines as 371 (E19), 451 (B3), and 502 to 507 (A22 to A27).
+
 | GPIO | Use | alpha | beta, pcie | detection |
 |---|---|---|---|---|
-| 371 | display reset | out, 1 | | out, 1, then released if not alpha |
-| 502 | display reset | | out, 1 | out, 1 if not alpha |
+| E19 | display reset | out, 1 | | out, 1, then released if not alpha |
+| A22 | display reset | | out, 1 | out, 1 if not alpha |
 | | with `gluur.screen=` on the command line | | high at once | high at once |
-| 504 | power LED | in | in | |
-| **503** | power button | out | out | |
-| **505** | alpha: disk LED; others: reset button | in | out | |
-| 507 | reset button | out | | |
-| **451** | HDMI receiver reset | | out, 1 | |
-| 506 | Wi-Fi enable | | | out, 0; then 1 and released if not alpha |
+| A24 | power LED | in | in | |
+| **A23** | power button | out | out | |
+| **A25** | alpha: disk LED; others: reset button | in | out | |
+| A27 | reset button | out | | |
+| **B3** | HDMI receiver reset | | out, 1 | |
+| A26 | Wi-Fi enable | | | out, 0; then 1 and released if not alpha |
 
 Detection runs only if `/etc/kvm/hw` or `/etc/kvm/hdmi_version` is missing. On
 an alpha board that is every start, because `hdmi_version` is never written
@@ -71,7 +75,7 @@ boards with the same chip.
 
 Power and reset are never pressed at the start:
 
-- `board` writes only `out` to the direction of 503 and 505, never a 1 to their
+- `board` writes only `out` to the direction of A23 and A25, never a 1 to their
   value. `out` means low, and low lets go of the button. The driver in both
   kernels (`gpio-dwapb`) writes the low level first and only then makes the line an
   output.
@@ -80,7 +84,7 @@ Power and reset are never pressed at the start:
 - The stock system makes the same writes in the same order at every start, on
   the Cube and on the PCIe card, and `tests/services` compares the two. The device tree of
   Linux 5.10 is the stock one, and that of Linux 7.3 is ours. Neither names any of these three pins.
-- 451 gets the level that the stock system gives it.
+- B3 gets the level that the stock system gives it.
 
 Not measured: the levels at the connector, with our image or with the stock one.
 
@@ -91,25 +95,25 @@ The detection says `beta` for both, so the image for the Lite says it: the build
 writes `/etc/gluur-board` with the line `nanokvm-lite`. Any other text counts as no
 file. Then `board` leaves out:
 
-- GPIO 503 and 505 and their pin selects, and GPIO 507, the reset button of alpha boards;
-- the display: GPIO 502 or 371, and `i2c-gpio` with bus 5, which is GPIOA15 and GPIOA27;
+- GPIO A23 and A25 and their pin selects, and GPIO A27, the reset button of alpha boards;
+- the display: GPIO A22 or E19, and `i2c-gpio` with bus 5, which is GPIOA15 and GPIOA27;
 - the search for a display at the first start. It writes `beta`, and looks only for the HDMI chip.
 
 So `board` makes none of GPIOA22, GPIOA23, GPIOA25 and GPIOA27 of a Lite an output. It switches GPIOA22 and GPIOA27 to
 GPIO, where they are inputs.
 
-451 and the rest are as on the Cube. `server-run` starts the server with `--board nanokvm-lite`.
+B3 and the rest are as on the Cube. `server-run` starts the server with `--board nanokvm-lite`.
 
 ## Without the sensitive pins
 
 For tests only. The images do not have this file.
 
 With `no-hw-pins` on the first partition, or if that partition cannot be
-mounted, `board` leaves out GPIO 503, 505 and 451 and the pin selects 0x0300105C
-(503) and 0x03001054 (505). The rest is as above. Then:
+mounted, `board` leaves out GPIO A23, A25 and B3 and the pin selects 0x0300105C
+(A23) and 0x03001054 (A25). The rest is as above. Then:
 
-- the power and reset buttons on the web page do nothing: the server writes to
-  `/sys/class/gpio/gpio503` and `gpio505`, which are not there;
-- 451 stays as the boot loader left it. If that holds the HDMI receiver in
+- the power and reset buttons on the web page do nothing: `board` did not export
+  their lines, so the server does not find them;
+- B3 stays as the boot loader left it. If that holds the HDMI receiver in
   reset, there is no picture;
-- on alpha boards the disk light is not read (505 is its input there).
+- on alpha boards the disk light is not read (A25 is its input there).

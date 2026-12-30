@@ -6,6 +6,7 @@
 #
 #   ROOT  an unpacked x86-64 root of build-rootfs.sh with strace added
 #         (tests/make-root.sh makes it); it is copied, not changed
+#   CC    a compiler for this machine that can link statically, for gluur-card
 #
 # Needs unshare with user namespaces. No root rights.
 # shellcheck disable=SC2015 # "a && b || fail": fail does not return
@@ -77,6 +78,16 @@ in_root_proc() {
 		exec chroot "$root" /usr/bin/env -i PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"' _ "$r" "$@" < /dev/null
 }
 
+# Upstream's script knows the GPIO lines by the global numbers of Linux 5.10, and ours by chip and line. A trace has
+# the global numbers, and only for a line of the right chip. The other lines keep the folder of the chip.
+for n in 371:0:19 451:2:3 502:3:22 503:3:23 504:3:24 505:3:25 506:3:26 507:3:27; do
+	IFS=: read -r old chip line <<-EOF
+		$n
+	EOF
+	echo "s,^/sys/class/gpio/chip$chip/gpio$line/,/sys/class/gpio/gpio$old/,"
+	printf 's,^(/sys/class/gpio/)chip%s/(un)?(export ")%s([^0-9]),\\1\\2\\3%s\\4,\n' "$chip" "$line" "$old"
+done > "$work/numbers"
+
 # The commands and the writes to /sys, /proc and /etc/kvm, a link, in order.
 trace() {
 	rm -f "$r/trace"
@@ -87,7 +98,7 @@ trace() {
 		-e 's|^[0-9]* *write([0-9]*<\(/sys/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/var/lib/gluur/board/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/proc/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' "$r/trace" |
-		sed -e 's/, 0x[0-9a-f]* .*$//' -e '/^run "uname"/d'
+		sed -e 's/, 0x[0-9a-f]* .*$//' -e '/^run "uname"/d' | sed -E -f "$work/numbers"
 }
 
 same() { diff "$work/a" "$work/b" > "$work/diff" || { cat "$work/diff"; fail "$1"; }; }
@@ -214,14 +225,23 @@ board_root() { # present devices "bus address", hw, hdmi_version
 	stub mountpoint <<-EOF
 		exit ${unmounted:-0}
 	EOF
-	mkdir -p "$r/sys/class/gpio"
 	for n in 371 451 502 503 504 505 506 507; do
-		mkdir "$r/sys/class/gpio/gpio$n"
+		mkdir -p "$r/sys/class/gpio/gpio$n" # for upstream's script
+	done
+	# For ours: the folders of Linux 7, in an order that is not that of the addresses.
+	for n in 0:5021000:19 1:3022000: 2:3021000:3 3:3020000:22 3:3020000:23 3:3020000:24 3:3020000:25 3:3020000:26 3:3020000:27; do
+		IFS=: read -r chip label n <<-EOF
+			$n
+		EOF
+		mkdir -p "$r/sys/class/gpio/chip$chip${n:+/gpio$n}"
+		echo "$label.gpio" > "$r/sys/class/gpio/chip$chip/label"
 	done
 	# The directories cannot appear by themselves here, so they are there from
 	# the start, and the check for them is taken out.
 	# shellcheck disable=SC2016
-	sed -i 's/\[ -e "$GPIO\/gpio$1" \] || //' "$r/usr/lib/gluur/board"
+	sed -i 's/\[ -e "$chip\/gpio$n" \] || //' "$r/usr/lib/gluur/board"
+	# shellcheck disable=SC2016
+	! grep -q -- '-e "$chip' "$r/usr/lib/gluur/board" || fail "the check for a line is still in board"
 	[ -z "$2" ] || echo "$2" > "$r/etc/kvm/hw"
 	[ -z "$3" ] || echo "$3" > "$r/etc/kvm/hdmi_version"
 }
@@ -251,6 +271,15 @@ board_root "" beta ue
 trace /usr/lib/gluur/board start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sort | tr '\n' ' '
 echo
 echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases, and never presses power or reset"
+
+# Without the chip of the buttons nothing else is taken for it.
+board_root "" beta ue
+echo other.gpio > "$r/sys/class/gpio/chip3/label"
+trace /usr/lib/gluur/board start > "$work/b"
+grep -q '^GPIO A23: there is no chip 3020000.gpio$' "$work/log" || fail "a missing GPIO chip is not named: $(cat "$work/log")"
+[ "$(grep '^/sys/class/gpio/' "$work/b" | grep -cv '/gpio451/\|export "451')" = 0 ] || fail "a missing GPIO chip: $(cat "$work/b")"
+grep -q '/gpio451/value' "$work/b" || fail "a missing GPIO chip: the others are not used"
+echo "ok: without the GPIO chip of the buttons, board says so and uses no other line"
 
 for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 	hw=${case%|*}
@@ -285,7 +314,7 @@ for case in "|beta" "|pcie" "|alpha" "4-0x2b|" "5-0x3c|" "1-0x3d|"; do
 done
 echo "ok: with a picture of the boot loader, board never pulls the reset line of the display low, and does all else as before"
 
-echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
+echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO A23, A25 and B3 and nothing else"
 
 # The image for the NanoKVM Lite has a mark.
 lite='gpio(503|505|507|502|371)/|export "(503|505|507|502|371)|0x0300105C|0x03001054|"insmod"'
@@ -802,6 +831,7 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		option router 10.7.0.9
 		option dns 10.7.0.8 10.7.0.7
 		option domain example.test
+		option ntpsrv 10.7.0.6
 	EOF
 	cat > "$r/net.sh" <<-'EOF'
 		mount -t proc proc /proc
@@ -815,11 +845,13 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 		awk '/nameserver/{print $2}' /etc/resolv.conf | tr '\n' ' '
 		echo
 		[ -L /etc/resolv.conf ] && echo link
+		cat /run/gluur-net/ntp 2> /dev/null
 		cat /tmp/udhcpd.pid 2> /dev/null | xargs -r kill
 		/usr/lib/gluur/eth stop
 	EOF
 	in_machine DHCP="${DHCP:-}" sh /net.sh > "$work/b" 2> "$work/log" || :
 	printf '%s\n%s\n%s \nlink\n' "$2" "$3" "$4" > "$work/a"
+	[ -z "${DHCP:-}" ] || echo 10.7.0.6 >> "$work/a"
 	diff "$work/a" "$work/b" || { cat "$work/log"; fail "eth: $1"; }
 }
 DHCP=1 eth_case "" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
@@ -901,7 +933,8 @@ conf_root
 conf "empty partition"
 runs "import " "without files"
 [ -z "$(ls "$r/card")" ] && [ ! -e "$r/writable" ] || fail "config: writes to a card without files"
-[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 755 700 " ] || fail "config: modes of the state"
+# Also a folder that an older version left open
+[ "$(stat -c %a "$r/var/lib/gluur" "$r/var/lib/gluur/state" "$out" | tr '\n' ' ')" = "755 700 700 " ] || fail "config: modes of the state"
 echo x > "$r/card/gluur.toml.example"
 conf "the example"
 [ ! -e "$r/writable" ] || fail "config: writes to a card with nothing but the example"
@@ -1084,6 +1117,27 @@ done
 rm -rf "$work/clean"
 echo "ok: config: runs the program when the partition is mounted, closes the setup when it is not; applies its files at each start if they are right, also after an end at each of $steps commands; no secret in the log"
 
+# --- The version in the start messages, before anything is mounted
+new_root
+hello() { # version, manifest, what it says
+	rm -f "$r/etc/gluur-system-version" "$r/usr/share/gluur/manifest.txt"
+	mkdir -p "$r/usr/share/gluur"
+	[ "$1" = - ] || printf '%s\n' "$1" > "$r/etc/gluur-system-version"
+	[ "$2" = - ] || printf '%b' "$2" > "$r/usr/share/gluur/manifest.txt"
+	said=$(in_root /usr/lib/gluur/hello 2>&1) || fail "hello: $1, $2: ends with an error"
+	[ "$said" = "$3" ] || fail "hello: $1, $2: $said"
+}
+hello 0.1.0-rc.7 'Gluur image\nfor: NanoKVM Cube, NanoKVM PCIe\nversion: 9\n' "Gluur 0.1.0-rc.7 for NanoKVM Cube and NanoKVM PCIe"
+hello 1.2.3 'Gluur image\nfor: NanoKVM Lite\n' "Gluur 1.2.3 for NanoKVM Lite"
+hello 1.2.3 'x\nfor: A, B, C\n' "Gluur 1.2.3 for A, B and C"
+hello 1.2.3 'Gluur image\n' "Gluur 1.2.3"
+hello 1.2.3 - "Gluur 1.2.3"
+hello - 'for: NanoKVM Lite\n' ""
+hello "" 'for: NanoKVM Lite\n' ""
+[ "$(grep '^::sysinit:' "$r/etc/inittab" | grep -A1 'gluur/hello$')" = "::sysinit:/usr/lib/gluur/hello
+::sysinit:/sbin/openrc sysinit" ] || fail "hello: init does not run it right before OpenRC"
+echo "ok: the start messages begin with the version and the boards"
+
 # --- SSH, with the real sshd
 new_root
 mkdir -p "$r/var/empty"
@@ -1169,3 +1223,106 @@ EOF
 sed -i 's/ *$//' "$work/b"
 same "ssh"
 echo "ok: ssh: off without a key in the image, keys only, host keys at the first start, start_ssh_once, restart"
+
+# --- the USB drive: what the page sees, the time in the mark, and "open"
+new_root
+W=$r/var/lib/gluur/state/system
+mkdir -p "$W" "$r/boot"
+truncate -s 60M "$r/card"
+${CC:-cc} -O2 -static -o "$r/sbin/gluur-card" "$here/../../tools/card.c"
+echo ' root=/dev/mmcblk0p2 gluur.system=a gluur.start=kept ' > "$r/proc/cmdline"
+# shellcheck disable=SC2016 # the text of U-Boot, as it is
+printf '%s\n' 'gluur_idle=15' 'gluur_wish=if test "${gluur_once}" = usb;then x;fi' 'sdboot=mmc dev 0;run gluur_drive;false' > "$r/boot/uEnv.txt"
+printf '\000' >> "$r/boot/uEnv.txt"
+# As our fip.bin is made: the lists, and U-Boot packed behind 32 bytes of its own header
+fip() { # text in U-Boot
+	python3 -I - "$r/boot/fip.bin" "$1" <<'P'
+import lzma, struct, sys
+fip = bytearray(16384)
+struct.pack_into("<I", fip, 224, 4096)
+struct.pack_into("<I", fip, 4096 + 68, 8192)
+data = lzma.compress(b"x" * 4000 + sys.argv[2].encode() + b"y" * 4000, lzma.FORMAT_ALONE)
+open(sys.argv[1], "wb").write(bytes(fip[:8192 + 32]) + data + bytes(500))
+P
+}
+fip "Gluur SD card"
+stub start-stop-daemon <<-'EOF'
+	echo "$*" >> /restarts
+EOF
+stub logger <<-'EOF'
+	:
+EOF
+drive() { in_root env GLUUR_CARD=/card /usr/lib/gluur/usb-drive "$@" > "$work/log" 2>&1; }
+mark() { in_root env GLUUR_CARD=/card gluur-card "$@"; }
+says() { cat "$r/run/gluur-usb-drive" 2> /dev/null || echo nothing; }
+# shellcheck disable=SC2059 # a format
+give() { (umask 077 && printf "$2" > "$W/$1"); }
+asked() { [ -e "$r/restarts" ] && echo yes || echo no; }
+is() { [ "$2" = "$3" ] || fail "usb drive: $1: $2, not $3: $(cat "$work/log")"; }
+drive start || :
+is "no mark" "$(says)" nothing
+mark mark a no
+drive start
+is "the time of uEnv.txt" "$(says)" "minutes 15"
+is "readable for the server" "$(stat -c %a "$r/run/gluur-usb-drive")" 644
+give usb-drive-minutes '60\n'
+drive now
+is "the time of the page" "$(says) $(mark idle)" "minutes 60 60"
+is "one write" "$(mark mark)" "2 a no"
+drive now
+is "the same again" "$(mark mark)" "2 a no"
+for wrong in '2\n' '60' '60\n\n' '' 'open\n'; do
+	give usb-drive-minutes "$wrong"
+	drive now
+	is "not a time: $wrong" "$(mark mark) $(mark idle)" "2 a no 60"
+done
+give usb-drive-minutes '0\n'
+chmod 644 "$W/usb-drive-minutes"
+drive now
+is "readable by others" "$(mark idle)" 60
+rm "$W/usb-drive-minutes"
+give usb-drive-now 'open\n'
+drive start
+is "left over at a start" "$(mark mark) $(asked) $(ls "$W")" "2 a no no "
+for wrong in 'open' 'shut\n' 'open\nopen\n'; do
+	give usb-drive-now "$wrong"
+	drive now || :
+	is "not the request: $wrong" "$(mark mark) $(asked) $(ls "$W")" "2 a no no "
+done
+mark mark a yes
+give usb-drive-now 'open\n'
+drive now || :
+is "an update waits" "$(mark mark) $(asked) $(ls "$W")" "3 a yes no "
+mark mark a no
+echo ' gluur.system=b gluur.start=trial ' > "$r/proc/cmdline"
+give usb-drive-now 'open\n'
+drive now || :
+is "on trial" "$(mark mark) $(asked) $(ls "$W")" "4 a no no "
+# The server has kept it
+mark mark b no
+mkdir -p "$r/proc/77"
+printf 'gluur\000role\000update\000' > "$r/proc/77/cmdline"
+give usb-drive-now 'open\n'
+drive now || :
+is "an update is written" "$(mark mark) $(asked) $(ls "$W")" "5 b no no "
+rm -r "$r/proc/77"
+give usb-drive-now 'open\n'
+drive now
+is "open" "$(mark mark) $(mark idle) $(asked) $(ls "$W")" "6 b usb 60 yes "
+grep -q "usb-drive -- restart" "$r/restarts" || fail "usb drive: no restart"
+rm "$r/restarts"
+mark mark b no
+for without in "boot file" "drive in it" uEnv; do
+	fip "Gluur SD card"
+	cp "$r/boot/uEnv.txt" "$work/env"
+	case $without in
+	"boot file") rm "$r/boot/fip.bin" ;;
+	"drive in it") fip "Sipeed" ;;
+	uEnv) echo 'sdboot=boot' > "$r/boot/uEnv.txt" ;;
+	esac
+	give usb-drive-now 'open\n'
+	drive now || :
+	is "without $without" "$(says) $(mark mark) $(asked) $(ls "$W")" "nothing 7 b no no "
+	cp "$work/env" "$r/boot/uEnv.txt"
+done
+echo "ok: usb drive: said only if it can be opened; the time goes into the mark once; open only when wanted, not on trial or in an update"
