@@ -295,7 +295,7 @@ first partition when the device starts, the boot loader opens the drive first, a
 
 A key that was built into the image is gone too: otherwise its owner could still log in to the device of somebody else.
 
-Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, write the card anew.
+Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, erase the whole card before you write a new image to it, or keep the card.
 Whoever has the card in the hand, or the computer at the USB port while the card is open as a USB drive, can ask for a reset with the file.
 They could already read all settings and make themselves administrator before.
 
