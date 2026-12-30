@@ -356,8 +356,11 @@ The mark is `jetkvm` or `picokvm`. These boards have storage of their own (eMMC,
 says which of them has the system; everything below that names `mmcblk0` means that
 one. The partitions are the same.
 
-- `rv1106 kmod` loads the drivers, and `board` has nothing to set up: the device
-  tree does that.
+- `rv1106 kmod` loads the drivers. A PicoKVM has a TC358743 or an RK628F for HDMI;
+  the kernel finds out which one, and only its driver is loaded.
+- The device tree sets up the pins. `board` only connects the green light of the
+  network socket to Ethernet: on with a link, blinking with traffic. The yellow
+  light blinks when the eMMC or the card is used.
 - The board has no MAC address of its own. `identity` makes one from the number of
   the chip, so it is always the same.
 - The login on the serial port is on `ttyS2`.

@@ -6,7 +6,14 @@
 # hdmi_version.
 . /usr/lib/gluur/common.sh
 if is_rv1106; then
-	echo "board: $(marked_board), nothing to set up"
+	echo "board: $(marked_board)"
+	# The green light of the network socket: on with a link, blinks with traffic.
+	# The yellow one shows access to the storage, the kernel does that alone.
+	light=/sys/class/leds/green:lan
+	if [ "${1:-}" = start ] && [ -e "$light/device_name" ]; then
+		put eth0 "$light/device_name"
+		for what in link tx rx; do put 1 "$light/$what"; done
+	fi
 	exit 0
 fi
 GPIO=/sys/class/gpio

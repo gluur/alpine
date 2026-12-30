@@ -9,13 +9,19 @@
 
 # What can be in one of the two boards. A driver without its part does nothing.
 # Linux gives the display no name by which it would find its driver.
-VIDEO="tc358743 phy-rockchip-inno-csidphy dw-mipi-csi2rx rockchip-cif rockchip-vepu540c rockchip-rga"
+VIDEO="hdmi-bridge-prober phy-rockchip-inno-csidphy dw-mipi-csi2rx rockchip-cif rockchip-vepu540c rockchip-rga"
 OTHER="rk3_crypto at24 pwm_bl panel-mipi-dbi edt-ft5x06 hynitron-cst816x"
 
 kmod() {
 	failed=0
 	for name in $VIDEO $OTHER; do
 		modprobe "$name" || { echo "cannot load $name" >&2; failed=1; }
+	done
+	# A PicoKVM has one of two HDMI receivers, and the kernel found out which. This
+	# loads the driver of the one that is there.
+	for file in /sys/bus/i2c/devices/*/modalias; do
+		[ -r "$file" ] || continue
+		modprobe -q "$(cat "$file")" || true
 	done
 	return $failed
 }
