@@ -78,6 +78,16 @@ in_root_proc() {
 		exec chroot "$root" /usr/bin/env -i PATH=/stubs:/usr/sbin:/usr/bin:/sbin:/bin "$@"' _ "$r" "$@" < /dev/null
 }
 
+# Upstream's script knows the GPIO lines by the global numbers of Linux 5.10, and ours by chip and line. A trace has
+# the global numbers, and only for a line of the right chip. The other lines keep the folder of the chip.
+for n in 371:0:19 451:2:3 502:3:22 503:3:23 504:3:24 505:3:25 506:3:26 507:3:27; do
+	IFS=: read -r old chip line <<-EOF
+		$n
+	EOF
+	echo "s,^/sys/class/gpio/chip$chip/gpio$line/,/sys/class/gpio/gpio$old/,"
+	printf 's,^(/sys/class/gpio/)chip%s/(un)?(export ")%s([^0-9]),\\1\\2\\3%s\\4,\n' "$chip" "$line" "$old"
+done > "$work/numbers"
+
 # The commands and the writes to /sys, /proc and /etc/kvm, a link, in order.
 trace() {
 	rm -f "$r/trace"
@@ -88,7 +98,7 @@ trace() {
 		-e 's|^[0-9]* *write([0-9]*<\(/sys/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/var/lib/gluur/board/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' \
 		-e 's|^[0-9]* *write([0-9]*<\(/proc/[^>]*\)>, \(".*"\), [0-9]*).*|\1 \2|p' "$r/trace" |
-		sed -e 's/, 0x[0-9a-f]* .*$//' -e '/^run "uname"/d'
+		sed -e 's/, 0x[0-9a-f]* .*$//' -e '/^run "uname"/d' | sed -E -f "$work/numbers"
 }
 
 same() { diff "$work/a" "$work/b" > "$work/diff" || { cat "$work/diff"; fail "$1"; }; }
@@ -215,14 +225,23 @@ board_root() { # present devices "bus address", hw, hdmi_version
 	stub mountpoint <<-EOF
 		exit ${unmounted:-0}
 	EOF
-	mkdir -p "$r/sys/class/gpio"
 	for n in 371 451 502 503 504 505 506 507; do
-		mkdir "$r/sys/class/gpio/gpio$n"
+		mkdir -p "$r/sys/class/gpio/gpio$n" # for upstream's script
+	done
+	# For ours: the folders of Linux 7, in an order that is not that of the addresses.
+	for n in 0:5021000:19 1:3022000: 2:3021000:3 3:3020000:22 3:3020000:23 3:3020000:24 3:3020000:25 3:3020000:26 3:3020000:27; do
+		IFS=: read -r chip label n <<-EOF
+			$n
+		EOF
+		mkdir -p "$r/sys/class/gpio/chip$chip${n:+/gpio$n}"
+		echo "$label.gpio" > "$r/sys/class/gpio/chip$chip/label"
 	done
 	# The directories cannot appear by themselves here, so they are there from
 	# the start, and the check for them is taken out.
 	# shellcheck disable=SC2016
-	sed -i 's/\[ -e "$GPIO\/gpio$1" \] || //' "$r/usr/lib/gluur/board"
+	sed -i 's/\[ -e "$chip\/gpio$n" \] || //' "$r/usr/lib/gluur/board"
+	# shellcheck disable=SC2016
+	! grep -q -- '-e "$chip' "$r/usr/lib/gluur/board" || fail "the check for a line is still in board"
 	[ -z "$2" ] || echo "$2" > "$r/etc/kvm/hw"
 	[ -z "$3" ] || echo "$3" > "$r/etc/kvm/hdmi_version"
 }
@@ -252,6 +271,15 @@ board_root "" beta ue
 trace /usr/lib/gluur/board start | sed -n 's/.*"devmem", "\(0x[0-9A-F]*\)".*/\1/p' | sort | tr '\n' ' '
 echo
 echo "ok: board makes the same commands and writes as S15kvmhwd in $count cases, and never presses power or reset"
+
+# Without the chip of the buttons nothing else is taken for it.
+board_root "" beta ue
+echo other.gpio > "$r/sys/class/gpio/chip3/label"
+trace /usr/lib/gluur/board start > "$work/b"
+grep -q '^GPIO A23: there is no chip 3020000.gpio$' "$work/log" || fail "a missing GPIO chip is not named: $(cat "$work/log")"
+[ "$(grep '^/sys/class/gpio/' "$work/b" | grep -cv '/gpio451/\|export "451')" = 0 ] || fail "a missing GPIO chip: $(cat "$work/b")"
+grep -q '/gpio451/value' "$work/b" || fail "a missing GPIO chip: the others are not used"
+echo "ok: without the GPIO chip of the buttons, board says so and uses no other line"
 
 for case in "beta|0" "pcie|0" "alpha|0" "pcie|1"; do
 	hw=${case%|*}
@@ -286,7 +314,7 @@ for case in "|beta" "|pcie" "|alpha" "4-0x2b|" "5-0x3c|" "1-0x3d|"; do
 done
 echo "ok: with a picture of the boot loader, board never pulls the reset line of the display low, and does all else as before"
 
-echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO 503, 505 and 451 and nothing else"
+echo "ok: with no-hw-pins, or without /boot, board leaves out GPIO A23, A25 and B3 and nothing else"
 
 # The image for the NanoKVM Lite has a mark.
 lite='gpio(503|505|507|502|371)/|export "(503|505|507|502|371)|0x0300105C|0x03001054|"insmod"'

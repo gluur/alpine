@@ -469,7 +469,7 @@ None is needed for normal use.
 
 | File | Effect |
 |---|---|
-| `no-hw-pins` | `board` leaves GPIO 503, 505 and 451 and the pin selects of 503 and 505 alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
+| `no-hw-pins` | `board` leaves GPIO A23, A25 and B3 and the pin selects of the first two alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
 | `no-wifi` | no Wi-Fi driver is loaded |
 | `usb-drive` | the boot loader opens the card as a USB drive, once, and removes the file. See the [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive) |
 | `factory-reset` | erases all settings, once, see [Factory reset](#factory-reset) |

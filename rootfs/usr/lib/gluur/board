@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # Finds the board type and sets up its pins (S15kvmhwd Rev2.5). The registers,
-# GPIOs and bus addresses, and their order, are upstream's; HARDWARE.md lists
+# GPIO lines and bus addresses, and their order, are upstream's; HARDWARE.md lists
 # them. Two findings are kept in /etc/kvm, a link to the state partition: hw (alpha, beta or pcie) and
 # hdmi_version.
 . /usr/lib/gluur/common.sh
@@ -12,24 +12,25 @@ fi
 GPIO=/sys/class/gpio
 CONF=/etc/kvm
 
-ALPHA_OLED_RST=371
-BETA_OLED_RST=502
-WIFI_EN=506
-PWR_KEY=503
-PWR_LED=504
-ALPHA_HDD_LED=505
-ALPHA_RST_KEY=507
-BETA_RST_KEY=505
-PCIE_HDMI_RST=451
+# The names of the chip's manual: a GPIO block, and the line on it.
+ALPHA_OLED_RST=E19
+BETA_OLED_RST=A22
+WIFI_EN=A26
+PWR_KEY=A23
+PWR_LED=A24
+ALPHA_HDD_LED=A25
+ALPHA_RST_KEY=A27
+BETA_RST_KEY=A25
+PCIE_HDMI_RST=B3
 
 # With /boot/no-hw-pins the lines to the buttons of the host and to the reset of
-# the HDMI receiver stay as they are after power-on: GPIO 503, 505 and 451, and
+# the HDMI receiver stay as they are after power-on: GPIO A23, A25 and B3, and
 # the pin selects of the first two. The same if /boot cannot be read, because
 # the file might be there.
 hands_off=0
 if [ -e /boot/no-hw-pins ] || ! mountpoint -q /boot; then
 	hands_off=1
-	echo "GPIO 503, 505 and 451 are not touched"
+	echo "GPIO A23, A25 and B3 are not touched"
 fi
 # The NanoKVM Lite has no lines to the buttons of the host and no display.
 lite=0
@@ -39,17 +40,35 @@ if marked_board > /dev/null; then
 fi
 untouched() {
 	case "$1" in
-	503 | 505 | 0x0300105C | 0x03001054) [ $((hands_off + lite)) != 0 ] ;;
-	451) [ $hands_off = 1 ] ;;
-	507) [ $lite = 1 ] ;; # the reset button of an alpha board
+	A23 | A25 | 0x0300105C | 0x03001054) [ $((hands_off + lite)) != 0 ] ;;
+	B3) [ $hands_off = 1 ] ;;
+	A27) [ $lite = 1 ] ;; # the reset button of an alpha board
 	*) return 1 ;;
 	esac
 }
 
 pin() { untouched "$1" || devmem "$1" 32 "$2"; }
-gpio_export() { untouched "$1" || [ -e "$GPIO/gpio$1" ] || put "$1" "$GPIO/export"; }
-gpio_dir() { untouched "$1" || put "$2" "$GPIO/gpio$1/direction"; }
-gpio_set() { untouched "$1" || put "$2" "$GPIO/gpio$1/value"; }
+line() { # A23: sets chip to the folder of block A, and n to 23
+	case "$1" in
+	A*) chip=3020000.gpio ;;
+	B*) chip=3021000.gpio ;;
+	E*) chip=5021000.gpio ;;
+	esac
+	n=${1#?}
+	# The number of a folder can be another one after each start.
+	for folder in "$GPIO"/chip*; do
+		if [ "$(first_line "$folder/label")" = "$chip" ]; then
+			chip=$folder
+			return
+		fi
+	done
+	echo "GPIO $1: there is no chip $chip" >&2
+	return 1
+}
+gpio_export() { untouched "$1" || { line "$1" && { [ -e "$chip/gpio$n" ] || put "$n" "$chip/export"; }; }; }
+gpio_unexport() { line "$1" && put "$n" "$chip/unexport"; }
+gpio_dir() { untouched "$1" || { line "$1" && put "$2" "$chip/gpio$n/direction"; }; }
+gpio_set() { untouched "$1" || { line "$1" && put "$2" "$chip/gpio$n/value"; }; }
 answers() { # bus, address: a read-only probe
 	i2cdetect -ry "$1" "0x$2" "0x$2" | grep -qw "$2"
 }
@@ -145,7 +164,7 @@ detect_hdmi() {
 
 wifi_again() {
 	gpio_set $WIFI_EN 1
-	put $WIFI_EN "$GPIO/unexport"
+	gpio_unexport $WIFI_EN
 	sync
 }
 
@@ -183,7 +202,7 @@ detect() {
 		return
 	fi
 
-	put $ALPHA_OLED_RST "$GPIO/unexport"
+	gpio_unexport $ALPHA_OLED_RST
 	oled_on $BETA_OLED_RST
 	unload_i2c_gpio
 	load_i2c_gpio
