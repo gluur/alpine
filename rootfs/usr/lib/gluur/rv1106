@@ -4,13 +4,14 @@
 # all parts are in the device tree, so there are no pins to set and nothing to find.
 #
 # rv1106 kmod    loads the drivers
+# rv1106 display loads those of the display and its light
 # rv1106 number  prints a number that belongs to this board and stays the same
 . /usr/lib/gluur/common.sh
 
 # What can be in one of the two boards. A driver without its part does nothing.
 # Linux gives the display no name by which it would find its driver.
 VIDEO="hdmi-bridge-prober phy-rockchip-inno-csidphy dw-mipi-csi2rx rockchip-cif rockchip-vepu540c rockchip-rga"
-OTHER="rk3_crypto at24 pwm_bl panel-mipi-dbi edt-ft5x06 hynitron-cst816x"
+OTHER="rk3_crypto at24 edt-ft5x06 hynitron-cst816x"
 
 kmod() {
 	failed=0
@@ -26,6 +27,12 @@ kmod() {
 	return $failed
 }
 
+# The boot loader left a picture on the display. These drivers start with a dark
+# one, so they wait until the server is about to draw.
+display() {
+	modprobe pwm_bl && modprobe panel-mipi-dbi
+}
+
 # The chip has a number of 16 bytes at place 10 of its fixed memory. It is only
 # read. Without it: the number of the eMMC, but not that of a card.
 number() {
@@ -39,9 +46,10 @@ number() {
 
 case "${1:-}" in
 kmod) kmod ;;
+display) display ;;
 number) number ;;
 *)
-	echo "usage: $0 kmod|number" >&2
+	echo "usage: $0 kmod|display|number" >&2
 	exit 2
 	;;
 esac

@@ -4,6 +4,7 @@
 . /usr/lib/gluur/common.sh
 
 if is_rv1106; then
+	/usr/lib/gluur/rv1106 display || echo "no drivers for the display" >&2
 	mountpoint -q "/sys/kernel/config" || { echo "configfs is not mounted" >&2; exit 1; }
 	exit 0
 fi
