@@ -59,7 +59,7 @@ late() { # title
 		echo
 		echo "######## $1, $(cut -d ' ' -f 1 /proc/uptime) s after power-on"
 		show /etc/kvm/hw /etc/kvm/hdmi_version /var/lib/gluur/hostname /run/gluur-fsck.txt
-		[ ! -e /boot/no-hw-pins ] || echo "/boot/no-hw-pins: GPIO 503, 505 and 451 are not touched"
+		[ ! -e /boot/no-hw-pins ] || echo "/boot/no-hw-pins: GPIO A23, A25 and B3 are not touched"
 		section services rc-status -a
 		section "network addresses" ip addr
 		section routes ip route
