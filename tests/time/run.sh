@@ -326,9 +326,12 @@ apply
 expect "-p 10.0.0.1 -p 10.0.0.2 -p 10.0.0.3 -p pool.ntp.org" "four in all"
 write 'ntp on\nserver a.example\nserver 10.0.0.1\n'
 apply
+expect "-p a.example -p 10.0.0.1" "chosen before there was time-dhcp"
+use() { (umask 077 && printf "$1" > "$S/time-dhcp"); }
+use 'on\n'
+apply
 expect "-p a.example -p 10.0.0.1 -p 10.0.0.2 -p 10.0.0.3" "behind those of the file"
 write 'ntp on\nserver a.example\n'
-use() { (umask 077 && printf "$1" > "$S/time-dhcp"); }
 use 'off\n'
 apply
 expect "-p a.example" "off"
@@ -356,7 +359,7 @@ until_page server 127.0.0.5
 sleep 6
 expect "-p 127.0.0.5 -p pool.ntp.org" "a change while it runs"
 rm "$D"
-echo "ok: the time servers of the router: after those of the file, before the default, four in all, only addresses, also when they change"
+echo "ok: the time servers of the router: not without time-dhcp if somebody chose servers; after those of the file, before the default, four in all, only addresses, also when they change"
 
 step="from the browser"
 B=$S/clock
