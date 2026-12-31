@@ -83,11 +83,25 @@ used() { # sectors
 
 # Repairs only what is safe, and is quick when all is well. Without a good
 # superblock e2fsck would look for old copies of it, and write to a partition
-# that by now has another file system. So that is not left to it.
+# that by now has another file system. So that is not left to it, except if the
+# superblock still has our label: the power went while it was written, one of its
+# two sectors is older than the other, and its checksum is wrong.
 check() {
-	dumpe2fs -h "$DEV" > /dev/null 2>&1 || return 1
-	e2fsck -p "$DEV"
+	if dumpe2fs -h "$DEV" > /dev/null 2>&1; then
+		e2fsck -p "$DEV"
+	elif [ "$(raw_label "$DEV")" = $LABEL ]; then
+		say "the superblock is damaged, repairing all"
+		e2fsck -f -y "$DEV" > /dev/null 2>&1
+	else
+		return 1
+	fi
 	[ $? -le 1 ] # 0: no errors, 1: errors corrected
+}
+
+# The label in the superblock, whatever its checksum says
+raw_label() { # device
+	[ "$(dd if="$1" bs=2 skip=540 count=1 2> /dev/null | od -An -tx1 | tr -d ' ')" = 53ef ] || return 1
+	dd if="$1" bs=8 skip=143 count=2 2> /dev/null | tr -d '\0'
 }
 
 # --- a card in a board with eMMC
