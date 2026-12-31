@@ -535,6 +535,9 @@ formats. `state` does the same for partition 8. The first sector of the card is 
 A new image on the same card takes both entries away. The data is still there: a
 file system of ours in that place that was mounted before is used again.
 
+If the power goes while the superblock is written, its checksum can be wrong. If it still has our
+label, the next start repairs the file system from a copy of the superblock.
+
 Without `/data` everything else works. `logread` and the start log say why, in a
 line with `/data:`. The folder is then locked, so that images do not fill the
 system. If the line says `NOT USED`:
