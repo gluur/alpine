@@ -123,6 +123,8 @@ wifi)
 	else
 		load aic8800_bsp
 	fi
+	# This driver also has the Bluetooth part of the chip. In Linux it is a module that needs others.
+	modprobe -q bluetooth
 	load aic8800_fdrv
 	load 8733bs
 	;;
