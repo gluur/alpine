@@ -56,6 +56,15 @@ sectors() { cat "/sys/class/block/$1/$2" 2> /dev/null || echo 0; }
 LOST=/run/gluur-state-lost
 export LOST
 
+# Where the owner's settings on the first partition are. A factory reset that could not erase those of the old owner
+# there leaves this file, see "reset.sh": then none of them counts, or an old key could still log in. Not for what
+# is about the hardware, such as "no-hw-pins".
+UNERASED=/var/lib/gluur/boot-not-erased
+GIVEN=/boot
+# shellcheck disable=SC2034 # used by the others
+[ ! -e $UNERASED ] || GIVEN=/run/gluur-nothing-given
+export UNERASED
+
 # "SD", or "MMC" for an eMMC
 disk_kind() { cat "/sys/class/block/$1/device/type" 2> /dev/null || echo unknown; }
 

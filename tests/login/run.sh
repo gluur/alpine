@@ -451,6 +451,23 @@ yes_ with_key key3
 no_ with_key
 echo "ok: a key in /boot stays, whatever happens to the list of the page"
 
+step="a reset could not erase /boot"
+printf 'Port 2222\n' > "$r/boot/sshd_config"
+: > "$r/boot/start_ssh_once"
+printf 'erase\n' > "$r/var/lib/gluur/boot-not-erased"
+again
+no_ with_key key3
+yes_ with_password "$P1"
+wish off; again
+! sshd_of_root || fail "$step: start_ssh_once"
+[ -e "$r/boot/start_ssh_once" ] || fail "$step: start_ssh_once is gone"
+rm "$S/ssh"; again
+! sshd_of_root || fail "$step: the old key turns SSH on"
+rm "$r/var/lib/gluur/boot-not-erased" "$r/boot/sshd_config" "$r/boot/start_ssh_once"
+wish on; again
+yes_ with_key key3
+echo "ok: after a reset that could not erase /boot the key, sshd_config and start_ssh_once there do nothing"
+
 step="left over"
 # As a system before this one stored it: a key that is removed, and one added by hand
 old=$r/var/lib/gluur/ssh/authorized_keys

@@ -52,7 +52,7 @@ replace() { put "$1" "$2.new" && mv "$2.new" "$2"; }
 
 owners_name() {
 	name=$(first_line $CHOSEN)
-	[ -n "$name" ] || name=$(first_line /boot/hostname)
+	[ -n "$name" ] || name=$(first_line "$GIVEN/hostname")
 	echo "$name"
 }
 
@@ -92,7 +92,7 @@ set_hostname() { # last or not
 # What "wanted" in "mdns" takes without a chosen name. Another device can have
 # "gluur", and then it is "gluur-2": the server expects that.
 write_default() {
-	name=$(first_line /boot/hostname)
+	name=$(first_line "$GIVEN/hostname")
 	[ -n "$name" ] || [ -z "$prefix" ] || name=$(own_name last)
 	is_hostname "$name" || name=gluur
 	replace "default $name" $DEFAULT
@@ -124,8 +124,8 @@ last_mac() {
 
 set_mac() {
 	# Upstream tests for eth.mac but reads ethmac.
-	mac=$(first_line "/boot/eth.mac") || mac=
-	is_mac "$mac" || mac=$(first_line "/boot/ethmac")
+	mac=$(first_line "$GIVEN/eth.mac") || mac=
+	is_mac "$mac" || mac=$(first_line "$GIVEN/ethmac")
 	if ! is_mac "$mac"; then
 		if [ -n "$hash" ]; then
 			mac=$(mac_of "$long")
@@ -145,7 +145,7 @@ set_mac() {
 	echo "eth0: $mac"
 }
 
-prefix=$(first_line "/boot/hostname.prefix")
+prefix=$(first_line "$GIVEN/hostname.prefix")
 case "${1:-start}" in
 start)
 	set_hostname last
