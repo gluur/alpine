@@ -1,18 +1,19 @@
 # Gluur on Alpine Linux
 
-It is a part of [Gluur](https://gluur.github.io), open source software to see and
-control a computer from a browser.
+The system around the server on a [Gluur](https://gluur.github.io) device. Gluur is open source
+software to see and control a computer from a browser. This page is for developers. To use a device,
+follow the [documentation](https://gluur.github.io/docs/).
 
 > [!WARNING]
 > This is a test version.
 
-An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
-NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
+This is an Alpine Linux 3.25 userland (OpenRC, musl) for the NanoKVM Cube, Lite and PCIe, which have the
+chip SG2002 of Sophgo. It takes the place of the vendor's Buildroot
 userland and needs our Linux 7.3: older kernels, such as 5.10, do not show the
 GPIO lines under the names that `board` looks for.
 
 It also builds for 32-bit ARM, for the JetKVM and the Luckfox PicoKVM (Rockchip
-RV1106), see "Boards with the RV1106".
+RV1106), see [Boards with the RV1106](#boards-with-the-rv1106).
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
@@ -74,7 +75,7 @@ the configuration partition write them:
 Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
-`/usr/lib/gluur/system-changed` applies these files, `authorized_keys`, `time`, `time-dhcp` and `clock`, see "Clock", and the two of "The USB drive", and returns 0 if that worked.
+`/usr/lib/gluur/system-changed` applies these files, `authorized_keys`, `time`, `time-dhcp` and `clock`, see [Clock](#clock), and the two of [the USB drive](#the-usb-drive), and returns 0 if that worked.
 The server runs it after a change, and once when it starts. It hands the work to
 `system-apply serve`, which `gluur-ssh` and init start, because programs that the
 server starts become children of the server, and `sshd` must outlive it.
@@ -180,7 +181,7 @@ version and before 2100. `ntp off` does not matter here.
 
 ## The USB drive
 
-With our boot file the whole card can be a USB drive for the computer on the cable, see the
+With our boot loader the whole card can be a USB drive for the computer on the cable, see the
 [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive).
 The page asks for it with two files in `/var/lib/gluur/state/system`:
 
@@ -189,7 +190,7 @@ The page asks for it with two files in `/var/lib/gluur/state/system`:
 | `usb-drive-minutes` | `0`, `1`, `5`, `15` or `60`: after so long without use the drive closes, `0` for never. It goes into the mark on the card, as `gluur_page_idle` |
 | `usb-drive-now` | `open`: the boot loader is asked for the drive, and the device restarts. Not while an update is written, waits for the next start, or is on trial. A file left over at a start does nothing |
 
-`/run/gluur-usb-drive` says `minutes N`. It is there only if the boot file and the card can
+`/run/gluur-usb-drive` says `minutes N`. It is there only if the boot loader and the card can
 open the drive. Opening it erases nothing, but the computer can read and change everything
 on the card, and so take over the device.
 
@@ -269,7 +270,7 @@ away, erase the whole card: writing the image again leaves old data behind it.
 
 ## Factory reset
 
-It makes the device as new. There are two ways to ask for it:
+It erases all settings and users of the device. There are two ways to ask for it:
 
 - in the web page, as an administrator with the password
 - with an empty file `factory-reset` on the first partition of the card or on the volume `GLUUR`, where `gluur.toml` goes. Capitals do
@@ -499,7 +500,7 @@ start, before network, SSH and server:
 4. It checks and applies what is in `STATE/system`. This happens at every start,
    with or without the partition, so it does not matter where a power cut comes:
    `hostname` goes before `/boot/hostname`. `gluur-ssh` reads `ssh`,
-   `authorized_keys` and `root-password`, see "Login", and `gluur-time` reads `time`.
+   `authorized_keys` and `root-password`, see [Login](#login), and `gluur-time` reads `time`.
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.
@@ -563,7 +564,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - **The first person who opens the page becomes the administrator**, unless
   `gluur.toml` on the configuration partition has `[admin]`. The owner has to do that
   at once, on a trusted network. With a mistake in that file nobody can, see
-  "Configuration partition".
+  [Configuration partition](#configuration-partition).
 - The small display shows the address and the state. A press on the button of the
   device wakes it and goes to the next page. `board` lets the display out of reset
   and loads its I2C bus, `/dev/i2c-5`.
@@ -578,7 +579,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 | Partition (MBR) | File system | Contents |
 |---|---|---|
 | 1, active, type 0x0C | FAT16 | `fip.bin`, `uEnv.txt`, `ver`, `manifest.txt`, optional `authorized_keys` and the flag files above |
-| 2 and 7 | squashfs | system a and b: this archive with the files under "Build" |
+| 2 and 7 | squashfs | system a and b: this archive with the files under [Build](#build) |
 | 3 | FAT16 `GLUUR` | settings, 16 MB |
 | 4 | | extended partition, from 305 MiB. The tables of partitions 5 to 9 are in its first 20 KB, 4 KB for each |
 | 5 and 6 | | kernel a and b |
