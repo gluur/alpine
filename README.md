@@ -142,7 +142,7 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
 
     ntp on
     server time.example.org
-    server 192.168.1.1:123
+    server 192.0.2.1:123
 
 - The first line is `ntp on` or `ntp off`. Up to four lines `server NAME` can follow:
   a name, an IPv4 or an IPv6 address. A name and an IPv4 address can have a port.
@@ -150,12 +150,13 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
   file that is not exactly like this, and then the log says so.
 - `ntpd` starts again only if something changed.
 - The time servers that the router gives (DHCP option 42) are used too, unless the file
-  `time-dhcp` in the same folder says `off`; `on` is the same as no file. It is a file of
+  `time-dhcp` in the same folder says `off`; `on` is the same as no file. If somebody chose
+  time servers before the update to 0.1.0-rc.7, they are off until switched on. It is a file of
   its own, so that an older version still reads `time`. They come after those in
   `time` and before `pool.ntp.org`, at most four in all. Only numbers of IPv4 addresses
   are taken, from `/run/gluur-net/ntp`, which `udhcpc.script` writes, or the server when it
   manages the network. A change there counts within a few seconds.
-- `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.168.1.1"`, goes
+- `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.0.2.1"`, goes
   before the servers in the file. `ntp off` goes before both.
 
 `/run/gluur-time` says how it is, for the page. Every user can read it, and it is always
@@ -189,7 +190,8 @@ The page asks for it with two files in `/var/lib/gluur/state/system`:
 | `usb-drive-now` | `open`: the boot loader is asked for the drive, and the device restarts. Not while an update is written, waits for the next start, or is on trial. A file left over at a start does nothing |
 
 `/run/gluur-usb-drive` says `minutes N`. It is there only if the boot file and the card can
-open the drive. Nothing is erased.
+open the drive. Opening it erases nothing, but the computer can read and change everything
+on the card, and so take over the device.
 
 ## Services
 
@@ -550,8 +552,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
-- It defines the USB device for the host. `gluur_usb_id` is empty in this archive, and the build of the image puts the number
-  in. Without one the server uses its own default.
+- It defines the USB device for the host. Its settings are in `/etc/conf.d/gluur`.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
   network process is not there for a minute, Ethernet starts with `eth`, that is
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
