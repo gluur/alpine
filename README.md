@@ -8,10 +8,11 @@ control a computer from a browser.
 
 An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
 NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
-userland and works with our Linux 7.3, our 5.10.276 and the vendor's 5.10.4.
+userland and needs our Linux 7.3: older kernels, such as 5.10, do not show the
+GPIO lines under the names that `board` looks for.
 
 It also builds for 32-bit ARM, for the JetKVM and the Luckfox PicoKVM (Rockchip
-RV1106). That was not tried on a device yet, see "Boards with the RV1106".
+RV1106), see "Boards with the RV1106".
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
@@ -294,7 +295,7 @@ first partition when the device starts, the boot loader opens the drive first, a
 
 A key that was built into the image is gone too: otherwise its owner could still log in to the device of somebody else.
 
-Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, write the card anew.
+Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, erase the whole card before you write a new image to it, or keep the card.
 Whoever has the card in the hand, or the computer at the USB port while the card is open as a USB drive, can ask for a reset with the file.
 They could already read all settings and make themselves administrator before.
 
@@ -550,7 +551,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
 - It defines the USB device for the host. `gluur_usb_id` is empty in this archive, and the build of the image puts the number
-  in. **Without a number the host sees no keyboard, mouse and drive.**
+  in. Without one the server uses its own default.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
   network process is not there for a minute, Ethernet starts with `eth`, that is
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
@@ -591,7 +592,8 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Different from the stock system
 
 - The server is ours. Nothing of Sipeed's application is in the archive.
-- The data partition is ext4 and not exFAT, and is never shown to the host.
+- The data partition is ext4 and not exFAT. The host sees it only when the whole card is
+  open as a [USB drive](#the-usb-drive), while this system does not run.
 - Holding the button does not reset any password.
 - SSH is off unless it was switched on. Root has no fixed password: it is the
   one of the first administrator, or there is none.
