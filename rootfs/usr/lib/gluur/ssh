@@ -31,7 +31,7 @@ wanted() {
 
 start() {
 	if ! wanted; then
-		if [ -e "/boot/start_ssh_once" ]; then
+		if [ -e "$GIVEN/start_ssh_once" ]; then
 			# Once: then the file goes. /boot is read-only otherwise.
 			mount -o remount,rw /boot
 			rm -f "/boot/start_ssh_once"
@@ -66,7 +66,7 @@ start() {
 	sync
 	! sshd_runs || return 0
 	set --
-	[ ! -s /boot/sshd_config ] || set -- -f /boot/sshd_config
+	[ ! -s "$GIVEN/sshd_config" ] || set -- -f "$GIVEN/sshd_config"
 	# Sessions get this too, and so does every service that somebody restarts there.
 	umask 022
 	sshd_rules > "$RULES"

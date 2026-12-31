@@ -11,7 +11,7 @@ umask 077
 BASE=/var/lib/gluur
 FIRST=${DISK}p1
 AT=/run/gluur-reset
-CAN=/run/gluur-factory-reset # for the server: "possible"
+CAN=/run/gluur-factory-reset # for the server: "possible", and "unfinished" while $UNERASED is there
 VERSION=$(first_line /etc/gluur-system-version) || VERSION=
 # shellcheck source=rootfs/usr/lib/gluur/reset.sh
 . /usr/lib/gluur/reset.sh
@@ -114,17 +114,23 @@ start() {
 	wait_for_card
 	if ! is_normal; then
 		# One that has begun is finished all the same.
-		finish_reset
+		! finish_reset || [ "$(unerased)" = asked ] || finish_boot_settings
 		if is_there "$WISH"; then
 			say "nothing is erased: the settings are in another place"
 			drop_wish
 		fi
+		forget_asked
 		return 1
 	fi
 	start_reset
 	status=$?
 	if [ "$system" = "$STATE/system" ] && [ -n "$(word 'gluur\.system')" ] && ! is_there "$OLD"; then
-		(umask 022 && echo possible > $CAN)
+		(
+			umask 022
+			echo possible
+			! is_there "$UNERASED" || echo unfinished
+		) > $CAN.new
+		chmod 644 $CAN.new && mv $CAN.new $CAN
 	fi
 	return $status
 }

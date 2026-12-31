@@ -491,7 +491,12 @@ printf '02:00:00:00:00:01\r\n' > "$r/boot/eth.mac"
 trace /usr/lib/gluur/identity > "$work/b"
 grep -q '"address", "02:00:00:00:00:01"' "$work/b" && [ "$(cat "$r/var/lib/gluur/hostname")" = my-kvm ] &&
 	[ "$(grep -c 127.0.1.1 "$r/etc/hosts")" = 1 ] || fail "names from /boot"
-echo "ok: hostname and MAC address"
+echo erase > "$r/var/lib/gluur/boot-not-erased"
+rm "$r/var/lib/gluur/hostname"
+trace /usr/lib/gluur/identity > "$work/b"
+grep -q "\"address\", \"$mac\"" "$work/b" && [ "$(cat "$r/var/lib/gluur/hostname")" = "gluur-$hash" ] || fail "names of an old owner on /boot: $(cat "$work/b")"
+rm "$r/var/lib/gluur/boot-not-erased"
+echo "ok: hostname and MAC address, not those on /boot while a reset could not erase them"
 
 # --- the number of the chip is missing, because a video module did not load
 uid=$r/sys/class/cvi-base/base_uid
@@ -820,6 +825,7 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 	mkdir -p "$r/run/gluur-net" # as net-guard does
 	[ -z "${CHOSEN:-}" ] || echo "$CHOSEN" > "$r/boot/resolv.conf"
 	[ -z "$1" ] || printf '%b' "$1" > "$r/boot/eth.nodhcp"
+	[ -z "${UNERASED:-}" ] || echo erase > "$r/var/lib/gluur/boot-not-erased"
 	mkdir -p "$r/tmp"
 	cat > "$r/udhcpd.conf" <<-EOF
 		start 10.7.0.100
@@ -856,11 +862,12 @@ eth_case() { # file eth.nodhcp or "", expected address, expected gateway, expect
 }
 DHCP=1 eth_case "" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
 DHCP=1 CHOSEN="nameserver 192.0.2.53" eth_case "" 10.7.0.100/24 10.7.0.9 192.0.2.53
+DHCP=1 UNERASED=1 CHOSEN="nameserver 192.0.2.53" eth_case "10.7.0.20/24 10.7.0.9\n" 10.7.0.100/24 10.7.0.9 "10.7.0.8 10.7.0.7"
 eth_case "10.7.0.20/24 10.7.0.9\n" 10.7.0.20/24 10.7.0.9 10.7.0.9
 eth_case "\n10.7.0.9/24\r\n 10.7.0.21/24 \r\n10.7.0.22" 10.7.0.21/24 10.7.0.1 10.7.0.1
 eth_case "10.7.0.1/24" 10.7.0.1/24 10.7.0.254 10.7.0.254
 eth_case "10.7.0.30/99" 10.7.0.30/16 10.7.0.1 10.7.0.1
-echo "ok: eth: DHCP, fixed address, address in use skipped, computed gateway, name servers of the owner; resolv.conf stays a link"
+echo "ok: eth: DHCP, fixed address, address in use skipped, computed gateway, name servers of the owner, not those that a reset could not erase; resolv.conf stays a link"
 
 # --- settings from the configuration partition. The card is a folder here and the
 # program is made up; tests/qemu.py of gluur/gluur does it for real.

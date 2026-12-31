@@ -151,8 +151,8 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
   file that is not exactly like this, and then the log says so.
 - `ntpd` starts again only if something changed.
 - The time servers that the router gives (DHCP option 42) are used too, unless the file
-  `time-dhcp` in the same folder says `off`; `on` is the same as no file. If somebody chose
-  time servers before the update to 0.1.0-rc.7, they are off until switched on. It is a file of
+  `time-dhcp` in the same folder says `off`. Without that file they are used only if `time`
+  names no server: who chose servers before there was `time-dhcp` keeps exactly those. It is a file of
   its own, so that an older version still reads `time`. They come after those in
   `time` and before `pool.ntp.org`, at most four in all. Only numbers of IPv4 addresses
   are taken, from `/run/gluur-net/ntp`, which `udhcpc.script` writes, or the server when it
@@ -311,10 +311,14 @@ How it works: `factory-reset` and `reset.sh`.
    erased, because each start would do it again.
 2. At the next start `state` runs `factory-reset start`, right after it mounted the partition and before anything reads a setting. **One step
    decides: the whole folder `state` gets the name `state.old`.** Before it everything is there, after it nothing of it is used any more.
+   Just before that step the file `/var/lib/gluur/boot-not-erased` is made. Without it there is no reset.
 3. The rest is erased, then `state.old`, and the wish in it last. If the power goes, the next start sees `state.old` and goes on.
+4. `boot-not-erased` goes when the settings on the first partition are really gone. If they cannot be erased, for example because that
+   partition is damaged, the device is as new all the same and the file stays. While it is there, **no setting on the first partition
+   counts**, no key either, except `no-hw-pins` and `no-wifi`. Each start tries to erase them again. A new owner's own files in the list above go too then.
 
 A wish counts only for the version that took it. Another one is deleted. `/run/gluur-factory-reset` has the line `possible` if the page can offer
-the reset: not without the partition for settings, and not if `gluur.conf` puts the settings or versions in another folder. The start log and
+the reset: not without the partition for settings, and not if `gluur.conf` puts the settings or versions in another folder. A second line `unfinished` is there as long as `boot-not-erased`. The start log and
 the serial port have lines with `factory reset:`.
 
 ## Two systems, the guard and the watchdog

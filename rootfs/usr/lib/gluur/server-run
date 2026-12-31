@@ -58,7 +58,8 @@ while [ $ending = no ]; do
 	else
 		set -- run --board "$name" --state "$gluur_state" --listen "$gluur_listen" --network on --name-file /run/gluur-name --hostname-file /run/gluur-hostname-default
 		[ -z "$gluur_system" ] || set -- "$@" --system-settings "$gluur_system" --system-changed /usr/lib/gluur/system-changed
-		[ -z "$gluur_system" ] || [ -z "$gluur_system_keys" ] || set -- "$@" --system-keys "$gluur_system_keys"
+		# The keys of an old owner do not work, so the page must not show them.
+		[ -z "$gluur_system" ] || [ -z "$gluur_system_keys" ] || [ -e "$UNERASED" ] || set -- "$@" --system-keys "$gluur_system_keys"
 		[ -z "$gluur_versions" ] || set -- "$@" --versions "$gluur_versions"
 		[ -z "$gluur_usb_id" ] || set -- "$@" --usb-id "$gluur_usb_id"
 		# A board with a card has the two systems on it, or in its eMMC.

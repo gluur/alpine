@@ -8,9 +8,16 @@
 #
 #   1. The wish is stored: "erase" or "erase images" in $WISH, and in $TAKEN the version of the system that
 #      took it. Nothing is erased yet.
-#   2. The folder of the settings gets the name $OLD, with the wish in it. THIS ONE STEP DECIDES: before it
+#   2. $UNERASED is made: from here on the settings on the first partition do not count, see "common.sh". An old
+#      key there must never work after step 3. If this file cannot be made, there is no reset.
+#   3. The folder of the settings gets the name $OLD, with the wish in it. THIS ONE STEP DECIDES: before it
 #      everything is there, after it the reset goes on at each start until it is complete.
-#   3. Everything else goes, then what is in $OLD, and the wish last.
+#   4. Everything else goes, then what is in $OLD, and the wish last. $UNERASED goes when the settings on the first
+#      partition are really gone. If they cannot be erased, for example on a worn card, the device is as new all
+#      the same, $UNERASED stays, and each start tries it again.
+#
+# $UNERASED says "asked" until step 3, and then "erase". So a reset that did not come to step 3, and is not wanted any
+# more, does not take the settings from the owner.
 #
 # The caller sets BASE, VERSION and FIRST, and has these functions:
 #   say TEXT
@@ -24,6 +31,7 @@ STATE=${BASE:?}/state
 OLD=${BASE:?}/state.old
 WISH=$STATE/system/factory-reset
 TAKEN=$WISH.version
+UNERASED=${BASE:?}/boot-not-erased
 RESET_OWNER=${RESET_OWNER:-0} # another user in the test
 
 # The only things in $BASE that stay: what was found out about the board, random numbers for the next start, and
@@ -31,7 +39,7 @@ RESET_OWNER=${RESET_OWNER:-0} # another user in the test
 # a setting of a newer version is never forgotten.
 other_things() {
 	find "${BASE:?}" -mindepth 1 -maxdepth 1 ! -name state ! -name state.old ! -name versions \
-		! -name board ! -name seedrng ! -name lost+found "$@"
+		! -name board ! -name seedrng ! -name boot-not-erased ! -name lost+found "$@"
 }
 versions() {
 	[ ! -d "${BASE:?}/versions" ] || find "${BASE:?}/versions" -mindepth 1 ! -path "$BASE/versions/retired" "$@"
@@ -120,24 +128,57 @@ take_file() {
 	done
 }
 
-erase_boot_settings() {
+look_for_boot_settings() {
 	open_place "$FIRST" ro || return 1
 	found=
-	for name in $BOOT_SETTINGS; do [ ! -f "$AT/$name" ] || found="$found $name"; done
+	for name in $BOOT_SETTINGS; do ! is_there "$AT/$name" || found="$found $name"; done
 	close_place
+}
+
+# Fails if they are still there, or if nobody can look. Opened again to look, as in "remove_file".
+erase_boot_settings() {
+	look_for_boot_settings || return 1
 	[ -n "$found" ] || return 0
 	# Only now for writing: this partition also has the boot loader.
 	open_place "$FIRST" rw || return 1
-	status=0
-	for name in $found; do rm -f "${AT:?}/${name:?}" || status=1; done
+	for name in $found; do rm -rf "${AT:?}/${name:?}"; done
 	close_place
-	return $status
+	look_for_boot_settings && [ -z "$found" ]
 }
 
-# After step 2. Everything here can be done twice.
+unerased() { cat "$UNERASED" 2> /dev/null; }
+# It is read again: without it an old key would work.
+ignore_boot_settings() { # asked or erase
+	store "$UNERASED" "$1" 2> /dev/null && [ "$(unerased)" = "$1" ]
+}
+count_boot_settings() { rm -f "${UNERASED:?}" "${UNERASED:?}.new" && sync; }
+
+# After a reset that is decided. Fails while they do not count.
+finish_boot_settings() {
+	is_there "$UNERASED" || return 0
+	if erase_boot_settings; then
+		count_boot_settings
+		return
+	fi
+	say "THE OLD SETTINGS ON THE FIRST PARTITION ARE STILL THERE. They do not count, and each start tries to erase them"
+	return 1
+}
+
+# A reset that did not begin and does not come any more
+forget_asked() {
+	! is_there "$OLD" || return 0
+	rm -f "${UNERASED:?}.new" # a power cut can leave it
+	[ "$(unerased)" != asked ] || count_boot_settings
+}
+
+# After step 3. Everything here can be done twice.
 finish_reset() {
 	is_there "$OLD" || return 0
 	say "erasing the settings"
+	if [ "$(unerased)" != erase ] && ! ignore_boot_settings erase; then
+		say "NOT COMPLETE: nothing can be stored. The next start tries it again"
+		return 1
+	fi
 	images=no
 	! read_wish "$OLD/system/factory-reset" || [ "$wish" != "erase images" ] || images=yes
 	other_things -exec rm -rf {} +
@@ -147,7 +188,7 @@ finish_reset() {
 		return 1
 	fi
 	# Without these it goes on: a damaged partition must not keep the device from a new beginning.
-	erase_boot_settings || say "settings on the first partition could not be erased"
+	finish_boot_settings || :
 	forget_drive || say "the mark still has the time of the USB drive, or the wish for it"
 	[ $images = no ] || erase_images || say "NOT ALL IMAGES ARE ERASED"
 	sync
@@ -165,6 +206,14 @@ finish_reset() {
 # At the start of the system, before anything reads a setting.
 start_reset() {
 	finish_reset || return 1
+	[ "$(unerased)" = asked ] || finish_boot_settings || :
+	begin_reset
+	status=$?
+	forget_asked
+	return $status
+}
+
+begin_reset() {
 	if ! take_file; then
 		drop_wish
 		return 1
@@ -181,6 +230,9 @@ start_reset() {
 		say "nothing is erased: this system is on trial after an update"
 	elif ! can_rename; then
 		say "nothing is erased: the folder with the settings cannot get another name"
+	elif ! is_there "$UNERASED" && ! ignore_boot_settings asked; then
+		say "nothing is erased: it cannot be stored that the settings on the first partition do not count"
+		rm -f "${UNERASED:?}.new"
 	else
 		sync
 		if mv "$STATE" "$OLD"; then

@@ -4,7 +4,8 @@
 #
 # /etc/resolv.conf is a link into RAM. If the owner chose servers in
 # /boot/resolv.conf, those are taken.
-if [ -s /boot/resolv.conf ]; then
-	exec cat /boot/resolv.conf > /etc/resolv.conf
+. /usr/lib/gluur/common.sh
+if [ -s "$GIVEN/resolv.conf" ]; then
+	exec cat "$GIVEN/resolv.conf" > /etc/resolv.conf
 fi
 exec cat > /etc/resolv.conf # not "mv": that would replace the link

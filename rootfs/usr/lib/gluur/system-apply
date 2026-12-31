@@ -106,7 +106,7 @@ take_keys() { # name for the log, file, mode or "any", strict or not
 
 make_keys() {
 	printf '' > $KEYS.new && take_keys "from the page" "$FROM/authorized_keys" 600 strict &&
-		take_keys "in /boot" /boot/authorized_keys any no
+		take_keys "in /boot" "$GIVEN/authorized_keys" any no
 }
 
 # Makes the list for sshd from the files that say it: what the page stores, and

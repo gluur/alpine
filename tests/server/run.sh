@@ -61,6 +61,12 @@ for off in gluur_system_keys gluur_system; do
 	is "$off is empty" "$(grep -oE -e '--system-(settings|changed|keys)' /runs | tr '\n' ' ')" "$([ $off = gluur_system ] || echo '--system-settings --system-changed ')"
 done
 end "without settings"
+cp /own /var/lib/gluur/gluur.conf
+echo erase > /var/lib/gluur/boot-not-erased
+run; sleep 1
+is "no keys of an old owner for the page" "$(grep -oE -e '--system-(settings|changed|keys)' /runs | tr '\n' ' ')" "--system-settings --system-changed "
+rm /var/lib/gluur/boot-not-erased
+end "a reset that is not finished"
 mv /own /var/lib/gluur/gluur.conf
 run; sleep 1
 /usr/lib/gluur/data stop > /dev/null; is "/data stays while the server uses it" $? 1
@@ -108,7 +114,7 @@ unshare -Urnmpf --kill-child sh -c '
 	mount -t proc proc "$1/proc" && ip link add eth0 type veth peer name peer0 && ip link set eth0 up || exit 1
 	exec chroot "$1" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh /test.sh' _ "$r" < /dev/null > "$work/log" 2>&1 || :
 [ -z "${VERBOSE:-}" ] || cat "$work/log"
-if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 53 ]; then
+if grep FAIL "$work/log" || [ "$(grep -c '^ok' "$work/log")" != 55 ]; then
 	cat "$work/log"
 	echo "FAIL: server-run and net-guard" >&2
 	exit 1

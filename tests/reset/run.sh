@@ -5,6 +5,7 @@
 # Needs Linux with BusyBox, "mountpoint", "pgrep" and a C compiler (CC). No root rights, no QEMU. Half a minute.
 #
 #   run.sh [GROUP]    erase, images, file, both: cuts, for each way to ask. wishes: when there is no reset.
+#                     locked: the first partition cannot be written, so the old owner's key stays there.
 #                     device: the real program. Without a GROUP all run side by side, each in a folder of its own.
 #
 # It does not show what a file system does with a write that was not finished: the test in QEMU is
@@ -16,7 +17,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 group=${1:-}
 if [ -z "$group" ]; then
 	all=
-	for g in erase images file both wishes device; do
+	for g in erase images file both wishes locked device; do
 		"$here/run.sh" $g &
 		all="$all $!"
 	done
@@ -68,13 +69,19 @@ run() { # start or take ; CUT, VERSION, TRIAL and LOCKED count
 was_cut() { [ "$(tail -n 1 "$WORK/log")" = cut ]; }
 take() { run take; [ $status = 0 ] || fail "the wish is not taken"; }
 
-# Everything but the wish, and the partitions as they are
+# Everything but the wish and the mark for the first partition, and the partitions as they are
 picture() {
-	(cd "$WORK" && find base p1 p3 images mark ! -iname 'factory-reset*' ! -type d -exec sh -c 'for f; do echo "$f $(stat -c %a "$f") $(cksum < "$f" 2> /dev/null)"; done' _ {} + | sort)
+	(cd "$WORK" && find base p1 p3 images mark ! -iname 'factory-reset*' ! -name 'boot-not-erased*' ! -type d -exec sh -c 'for f; do echo "$f $(stat -c %a "$f") $(cksum < "$f" 2> /dev/null)"; done' _ {} + | sort)
 }
 all_is_there() { [ "$(picture)" = "$before" ]; }
 wish_is_there() { [ -e "$WORK/base/state/system/factory-reset" ] && [ -e "$WORK/base/state/system/factory-reset.version" ]; }
 no_wish() { [ -z "$(find "$WORK/base" "$WORK/p1" "$WORK/p3" -iname 'factory-reset*')" ]; }
+
+# Whatever happened: the key of the old owner never counts for a new one.
+old_key_is_safe() {
+	[ -e "$WORK/base/state/web" ] || [ ! -e "$WORK/p1/authorized_keys" ] || [ -e "$MARK" ] || fail "$what: the old key would work"
+}
+MARK=$WORK/base/boot-not-erased
 
 is_erased() { # images: kept or erased
 	left=$(cd "$WORK/base" && find . -mindepth 1 | sort | tr '\n' ' ')
@@ -109,8 +116,8 @@ erase) way="erase|kept" ;;
 images) way="erase images|erased" ;;
 file) way="file|kept" ;;
 both) way="file and wish|erased" ;;
-wishes | device) way= ;;
-*) echo "usage: $0 [erase|images|file|both|wishes|device]" >&2; exit 2 ;;
+wishes | locked | device) way= ;;
+*) echo "usage: $0 [erase|images|file|both|wishes|locked|device]" >&2; exit 2 ;;
 esac
 if [ -n "$way" ]; then
 	# Once each step, and then every fifth one with more cuts in the starts after it
@@ -134,6 +141,7 @@ if [ -n "$way" ]; then
 			unset CUT
 			was_cut || break
 			number=$((number + 1))
+			old_key_is_safe
 			if [ -e "$WORK/base/state" ]; then
 				all_is_there || fail "$what: something is gone, but the reset is not decided"
 				wish_is_there || [ -n "$(find "$WORK/p1" "$WORK/p3" -iname 'factory-reset*')" ] || fail "$what: the wish is forgotten"
@@ -147,6 +155,7 @@ if [ -n "$way" ]; then
 				run start
 				unset CUT
 				was_cut || break
+				old_key_is_safe
 			done
 			run start
 			[ $status = 0 ] || fail "$what: status $status"
@@ -267,6 +276,86 @@ echo "ok: a new card with the file, and a device without versions of the server"
 	exit 0
 fi
 
+if [ "$group" = locked ]; then
+	unfinished() {
+		[ ! -e "$WORK/base/state.old" ] && [ ! -e "$WORK/base/hostname" ] && [ ! -e "$WORK/base/state/web" ] && no_wish || fail "$what: not as new"
+		[ "$(cat "$MARK")" = erase ] && [ -e "$WORK/p1/authorized_keys" ] || fail "$what: the mark"
+		grep -q 'ARE STILL THERE' "$WORK/log" || fail "$what: nobody says it"
+	}
+	n=0
+	while :; do
+		n=$((n + 1)) what="the first partition is locked, cut before step $n"
+		old_device erase; take
+		before=$(picture)
+		CUT=$n LOCKED=p1
+		export CUT LOCKED
+		run start
+		unset CUT
+		was_cut || break
+		old_key_is_safe
+		! all_is_there || [ ! -e "$MARK" ] || [ "$(cat "$MARK")" = asked ] || fail "$what: it says that it is decided"
+		if [ $((n % 2)) = 0 ] && [ -e "$WORK/base/state" ]; then
+			# No reset any more, so the settings of the owner count again.
+			VERSION=1.1; export VERSION; run start; unset VERSION
+			nothing "$what, and then another version"
+			[ ! -e "$MARK" ] && [ ! -e "$MARK.new" ] || fail "$what: the mark stays without a reset"
+			continue
+		fi
+		run start
+		[ $status = 0 ] || fail "$what: status $status"
+		unfinished
+	done
+	[ "$status" = 0 ] && [ $n -gt 40 ] || fail "$what: $status"
+	unfinished
+	# A new owner. A wish that is not valid, and one more reset, do not bring the key back.
+	mkdir -p "$WORK/base/state/system"
+	echo new > "$WORK/base/state/new"
+	what="the second start"; run start
+	[ $status = 0 ] && [ -e "$WORK/base/state/new" ] || fail "$what: $status"
+	unfinished
+	what="a wrong wish"; server_wish nonsense; run start
+	[ $status != 0 ] && [ -e "$WORK/base/state/new" ] || fail "$what: $status"
+	unfinished
+	what="one more reset"; server_wish erase; take; run start
+	[ $status = 0 ] && [ ! -e "$WORK/base/state/new" ] || fail "$what: $status"
+	unfinished
+	# The partition cannot even be read
+	mv "$WORK/p1" "$WORK/away"
+	what="no first partition"; run start
+	[ $status = 0 ] && [ "$(cat "$MARK")" = erase ] || fail "$what: the mark"
+	mv "$WORK/away" "$WORK/p1"
+	unset LOCKED
+	cp -a "$WORK" "$top/copy"
+	n=0
+	while :; do
+		n=$((n + 1)) what="erased later, cut before step $n"
+		rm -rf "$WORK"; cp -a "$top/copy" "$WORK"
+		CUT=$n; export CUT
+		run start
+		unset CUT
+		was_cut || break
+		old_key_is_safe
+	done
+	[ $n -gt 3 ] || fail "$what: only $n steps"
+	is_erased kept
+	echo "ok: the first partition cannot be written: the device is as new and the old keys do not count, whenever the power goes, until a start erases them"
+
+	what="the mark cannot be written"
+	for way in wish file; do
+		old_device ''
+		if [ $way = file ]; then : > "$WORK/p1/factory-reset"; else server_wish erase; take; fi
+		before=$(picture)
+		mkdir "$MARK.new"
+		: > "$MARK.new/x"
+		run start
+		[ $status != 0 ] && [ ! -e "$MARK" ] || fail "$what: $status"
+		rm -rf "$MARK.new"
+		nothing "$what"
+	done
+	echo "ok: no reset if the mark cannot be written"
+	exit 0
+fi
+
 # --- "factory-reset" itself, in copies of the scripts with other paths. Stand-ins for what needs a real card.
 R=$WORK/root
 ${CC:-cc} -O2 -Wall -Wextra -Werror -o "$top/gluur-card" "$here/../../tools/card.c"
@@ -277,7 +366,7 @@ new_machine() { # words for Linux, what the mark says: a system and no, yes or u
 	mkdir -p "$R/lib" "$R/run" "$R/etc/conf.d" "$R/var/lib" "$R/proc" "$R/sys/class/block/mmcblk0p1" "$R/sys/class/block/mmcblk0p3" "$R/bin" "$R/dev" "$R/boot"
 	for f in "$LIB"/*; do
 		sed -e "s,/usr/lib/gluur,$R/lib,g" -e "s,/var/lib/gluur,$WORK/base,g" -e "s,/proc/cmdline,$R/proc/cmdline,g" -e "s,/dev/kmsg,/dev/null,g" -e "s,\"/dev/,\"$R/dev/,g" \
-			-e "s,/etc/,$R/etc/,g" -e "s,/run/,$R/run/,g" -e "s,/sys/,$R/sys/,g" -e "s,/boot/,$R/boot/,g" "$f" > "$R/lib/${f##*/}"
+			-e "s,/etc/,$R/etc/,g" -e "s,/run/,$R/run/,g" -e "s,/sys/,$R/sys/,g" -e "s,/boot/,$R/boot/,g" -e "s,=/boot\$,=$R/boot," "$f" > "$R/lib/${f##*/}"
 		chmod 755 "$R/lib/${f##*/}"
 	done
 	sed "s,/var/lib/gluur,$WORK/base,g" "$LIB/../../../etc/conf.d/gluur" > "$R/etc/conf.d/gluur"
@@ -298,7 +387,7 @@ new_machine() { # words for Linux, what the mark says: a system and no, yes or u
 	stub logger :
 	stub mknod :
 	# mount -t vfat -o WORDS /dev/mmcblk0pN FOLDER
-	stub mount "case \$2 in remount*) exit 0 ;; esac; p=p\${5##*p}; echo \$p > $R/mounted; rmdir \$6; cp -a $WORK/\$p \$6"
+	stub mount "case \$2 in remount*) exit 0 ;; esac; case \$4,\$5 in rw*p1) [ ! -e $R/locked ] || exit 1 ;; esac; p=p\${5##*p}; echo \$p > $R/mounted; rmdir \$6; cp -a $WORK/\$p \$6"
 	stub umount "p=\$(cat $R/mounted); rm -rf $WORK/\$p; cp -a \$1 $WORK/\$p; rm -rf \$1; mkdir \$1"
 	: > "$R/did"
 }
@@ -327,6 +416,24 @@ what="the start after it"
 [ $status = 0 ] && [ -e "$R/run/gluur-factory-reset" ] || fail "$what"
 is_erased kept
 echo "ok: from the wish of the server to the new device, with the real program"
+
+new_machine "$KEPT" "a no"
+machine start
+server_wish erase
+machine take
+: > "$R/locked"
+for what in "the first partition is locked" "the start after it"; do
+	machine start
+	[ $status = 0 ] && [ "$(cat "$R/run/gluur-factory-reset")" = "possible
+unfinished" ] && [ "$(stat -c %a "$R/run/gluur-factory-reset")" = 644 ] || fail "$what: $status, $(cat "$R/run/gluur-factory-reset")"
+	[ -e "$WORK/p1/authorized_keys" ] && [ ! -e "$WORK/base/state" ] || fail "$what: not as it should be"
+done
+rm "$R/locked"
+what="not locked any more"
+machine start
+[ "$(cat "$R/run/gluur-factory-reset")" = possible ] || fail "$what: the page still says it"
+is_erased kept
+echo "ok: the page sees a reset that is not finished, until it is"
 
 for case in "gluur.start=kept|a yes|" "gluur.start=trial|b no|" "gluur.start=kept|a no|updates" "gluur.start=other|b no|" "gluur.start=other|b usb|" "gluur.start=kept||"; do
 	IFS='|' read -r words mark update <<-END
