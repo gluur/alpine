@@ -633,7 +633,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
     tests/rootfs.sh                     # contents of the archive
 
 They run on x86-64 with stand-ins for the hardware. The complete systems are
-started in QEMU by the tests in `images/nanokvm/tests` and `images/picokvm/tests` of
+started in QEMU by the tests in `images/nanokvm/tests` and `images/luckfox-picokvm/tests` of
 `gluur/gluur`. Those for the PicoKVM also test the card.
 
 ## License
