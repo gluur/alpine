@@ -13,9 +13,7 @@ gluur_listen=0.0.0.0:443
 # Its installed updates
 gluur_versions=/var/lib/gluur/versions
 # The numbers of its USB device, such as 1234:abcd. Use only numbers that you
-# may use. The build of the image puts one in here. 1209:0001 is for private
-# tests only and never for a release. Empty: the host sees no keyboard, mouse
-# and drive.
+# may use. The build of the image puts one in here. Empty: those of the server.
 gluur_usb_id=
 # Empty: from the type that "board" found
 gluur_board=
