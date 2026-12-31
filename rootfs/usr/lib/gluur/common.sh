@@ -116,9 +116,19 @@ marked_board() {
 	[ -f /etc/gluur-board ] && [ ! -L /etc/gluur-board ] || return 1
 	case "$(cat /etc/gluur-board 2> /dev/null)" in
 	nanokvm-lite) echo nanokvm-lite ;;
-	jetkvm) echo jetkvm ;;
-	picokvm) echo picokvm ;;
+	jetkvm | picokvm) rv1106_board ;;
 	*) return 1 ;;
+	esac
+}
+
+# One image is for both. The boot loader finds out which board it is and starts
+# Linux with the device tree of that one.
+TREE=/proc/device-tree/compatible
+rv1106_board() {
+	case "$(tr '\0' ' ' 2> /dev/null < $TREE)" in
+	jetkvm,*) echo jetkvm ;;
+	luckfox,picokvm*) echo picokvm ;;
+	*) cat /etc/gluur-board ;;
 	esac
 }
 

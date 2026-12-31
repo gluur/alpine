@@ -358,6 +358,21 @@ nanokvm-lite" "NanoKVM-Lite" link; do
 done
 echo "ok: with the mark of the NanoKVM Lite, board leaves the buttons and the display alone and finds the same hardware; another mark counts as none"
 
+# One image for both boards with the RV1106: the device tree says which one it is.
+for case in "jetkvm,jetkvm-v2|jetkvm" "jetkvm,jetkvm-v2-sdmmc|jetkvm" "luckfox,picokvm|picokvm" "x,y|same" "|same"; do
+	for mark in jetkvm picokvm nanokvm-lite; do
+		board_root "" beta ue
+		echo $mark > "$r/etc/gluur-board"
+		[ -z "${case%|*}" ] || printf '%s\0rockchip,rv1106g3\0rockchip,rv1106\0' "${case%|*}" > "$r/tree"
+		sed -i 's,^TREE=.*,TREE=/tree,' "$r/usr/lib/gluur/common.sh"
+		want=${case#*|}
+		[ "$want" != same ] && [ $mark != nanokvm-lite ] || want=$mark
+		is=$(unshare -Ur chroot "$r" /bin/sh -c '. /usr/lib/gluur/common.sh; marked_board')
+		[ "$is" = "$want" ] || fail "device tree '${case%|*}' with the mark $mark: $is"
+	done
+done
+echo "ok: a JetKVM and a PicoKVM are told apart by the device tree, and other boards never look there"
+
 tracer=
 # --- file systems, with stand-ins for the programs that need a real card. images/nanokvm/tests of gluur/gluur does this for real.
 fs_root() { # partitions "name:start:size"

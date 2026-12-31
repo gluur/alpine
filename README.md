@@ -438,7 +438,9 @@ host or the display, see `HARDWARE.md`.
 
 ## Boards with the RV1106
 
-The mark is `jetkvm` or `picokvm`. These boards have storage of their own (eMMC,
+The mark is `jetkvm` or `picokvm`. It says only that the image is for these boards. One
+image can be for both: the device tree that Linux started with says which one it is, and
+the mark counts only if that names neither. These boards have storage of their own (eMMC,
 `mmcblk0`) and a place for a card (`mmcblk1`). `root=` in the command line of Linux
 says which of them has the system; everything below that names `mmcblk0` means that
 one. The partitions are the same.
