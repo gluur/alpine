@@ -53,11 +53,11 @@ case "${1:-}" in
 start)
 	ip addr flush dev eth0
 	ip link set eth0 up
-	if [ ! -e "/boot/eth.nodhcp" ]; then
+	if [ ! -e "$GIVEN/eth.nodhcp" ]; then
 		dhcp -t 10 &
 		exit 0
 	fi
-	tr -d '\r' < "/boot/eth.nodhcp" | static_address && exit 0
+	tr -d '\r' < "$GIVEN/eth.nodhcp" | static_address && exit 0
 	has_address && exit 0
 	dhcp -t 3
 	has_address || ip addr add "$RESERVE" brd + dev eth0

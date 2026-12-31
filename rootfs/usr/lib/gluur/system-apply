@@ -106,7 +106,7 @@ take_keys() { # name for the log, file, mode or "any", strict or not
 
 make_keys() {
 	printf '' > $KEYS.new && take_keys "from the page" "$FROM/authorized_keys" 600 strict &&
-		take_keys "in /boot" /boot/authorized_keys any no
+		take_keys "in /boot" "$GIVEN/authorized_keys" any no
 }
 
 # Makes the list for sshd from the files that say it: what the page stores, and
@@ -232,6 +232,8 @@ now)
 	# The same here: the server sees in /run/gluur-name what is announced.
 	/usr/lib/gluur/identity name 2>&1 9>&- | while IFS= read -r line; do say "$line"; done
 	set_card 9>&- || status=1
+	# Before the USB drive: a reset wins over the wish for the drive.
+	/usr/lib/gluur/factory-reset take 9>&- || status=1
 	/usr/lib/gluur/usb-drive now 9>&- || :
 	exit $status
 	;;

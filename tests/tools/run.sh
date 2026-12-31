@@ -89,6 +89,11 @@ is "the numbers begin again" "$(card mark) $(card idle)" "2 a no 5"
 is "with the note of the boot loader" "$(text $second)" "gluur_mark=1 gluur_n=0x2 gluur_keep=a gluur_once=no gluur_page_idle=5 gluur_tried=yes"
 card seen a
 is "seen keeps the time" "$(card mark) $(card idle)" "3 a no 5"
+card drive
+card idle default
+is "no time any more" "$(card mark) $(card idle)" "5 a usb "
+card idle default
+is "no time twice" "$(card mark) $(card idle)" "5 a usb "
 echo "ok: gluur-card: the time of the USB drive stays with every write, and the wish for the drive"
 rm "$GLUUR_CARD" && truncate -s 640M "$GLUUR_CARD"
 card mark a no

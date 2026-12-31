@@ -8,6 +8,7 @@
 # data erase-card ID [restart]
 #                     make the card of a board with eMMC ready for /data, from the
 #                     next start on. EVERYTHING ON THE CARD IS LOST.
+# data erase-images   empty the folder "images", in the device and on a card of ours. For "factory-reset"
 # data restart        restart the device, so that it looks for its card again
 # data watch          keeps $SAYS as it is, when such a card comes or goes
 #
@@ -130,6 +131,31 @@ unseen() {
 	fi
 	hide_node "$PART"
 	echo "$number"
+}
+
+# At the start of the system, before anything is mounted. Only what is in the folder goes. Both places are
+# tried, also if one of them is damaged.
+erase_images() {
+	status=0 look=/run/gluur-inner
+	card=$(extra_card) && card_is_ours "$card" && card=${card}p1 || card=
+	for PART in "${DISK}p9" $card; do
+		DEV=/dev/$PART
+		there || continue
+		show_node "$PART"
+		if [ "$(dumpe2fs -h "$DEV" 2> /dev/null | sed -n 's/^Filesystem volume name: *//p')" = $LABEL ] && check > /dev/null &&
+			mkdir -p $look && mount -t ext4 -o nosuid,nodev,noexec "$DEV" $look; then
+			if [ -d $look/images ] && [ ! -L $look/images ]; then
+				find $look/images -xdev -mindepth 1 -delete || status=1
+			fi
+			sync
+			umount $look || status=1
+		else
+			say "the images on $PART are not erased, it cannot be used"
+			status=1
+		fi
+		hide_node "$PART"
+	done
+	return $status
 }
 
 # The card with our file system that could not be used
@@ -275,10 +301,11 @@ erase)
 	start
 	;;
 erase-card) erase_card "${2:-}" && { [ "${3:-}" != restart ] || restart; } ;;
+erase-images) erase_images ;;
 restart) restart ;;
 watch) watch ;;
 *)
-	echo "usage: $0 start|stop|erase|erase-card ID [restart]|restart|watch" >&2
+	echo "usage: $0 start|stop|erase|erase-card ID [restart]|erase-images|restart|watch" >&2
 	exit 2
 	;;
 esac

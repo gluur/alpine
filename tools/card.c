@@ -3,7 +3,7 @@
 //
 //   gluur-card mark                      prints NUMBER KEPT ONCE, such as "7 a no"; status 1 if both copies are damaged
 //   gluur-card mark KEPT ONCE            replaces the older copy, such as "mark b no"
-//   gluur-card idle [MINUTES]            prints or stores the time after which the USB drive closes: 0, 1, 5, 15 or 60
+//   gluur-card idle [MINUTES]            prints or stores the time after which the USB drive closes: 0, 1, 5, 15 or 60, or "default" for none
 //   gluur-card drive                     asks the boot loader for the USB drive at the next start; status 1 if not now
 //   gluur-card seen KEPT                 the kept system runs, and the note that the other one did not stay is not needed any more
 //   gluur-card link NUMBER START COUNT   adds logical partition 8 or 9, in sectors, behind the one before it
@@ -551,7 +551,7 @@ int main(int argc, char **argv)
 		if (fd < 0)
 			die(disk());
 		write_mark(fd, *argv[2], *argv[3] == 'y');
-	} else if (idles && (argc == 2 || (argc == 3 && minutes(argv[2]) >= 0))) {
+	} else if (idles && (argc == 2 || (argc == 3 && (minutes(argv[2]) >= 0 || strcmp(argv[2], "default") == 0)))) {
 		if (fd < 0)
 			die(disk());
 		struct mark m = read_mark(fd, NULL);

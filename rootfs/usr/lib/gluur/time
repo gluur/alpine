@@ -3,7 +3,8 @@
 # The clock: ntpd as the file "time" in the state folder says, which the server
 # writes. "ntp on" or "ntp off", then up to four lines "server NAME". The time
 # servers that the router gives are used too, after those of the file, unless the
-# file "time-dhcp" says "off". It is a file of its own, because an older version
+# file "time-dhcp" says "off", or is missing and the file names servers: somebody chose
+# those before there was "time-dhcp". It is a file of its own, because an older version
 # takes no other line in "time".
 #
 #   time start   ntpd as it should be. If nothing changed, it goes on
@@ -27,7 +28,7 @@ NTPD_OPTS='' gluur_clock_every=3600
 . /etc/conf.d/gluur
 FILE=$gluur_state/system/time
 FROM_BROWSER=$gluur_state/system/clock
-USE_DHCP=$gluur_state/system/time-dhcp # "on" or "off", without it on
+USE_DHCP=$gluur_state/system/time-dhcp # "on" or "off", without it off if $FILE names servers
 DHCP=/run/gluur-net/ntp # the time servers of the router, from "udhcpc.script" or the server
 DEFAULT=pool.ntp.org
 DIR=/run/gluur-ntp
@@ -92,8 +93,10 @@ is_address() {
 	[ "${1%%.*}" -gt 0 ] && [ "${1%%.*}" -lt 224 ]
 }
 
-# Not wanted only if the file of the page says so, as the server writes it.
+# Not wanted if the file of the page says so, as the server writes it. Without it: if somebody chose servers, as with
+# a version that did not have this file. The server reads it in the same way.
 dhcp_off() {
+	[ -e "$USE_DHCP" ] || [ -L "$USE_DHCP" ] || { [ -n "$servers" ]; return; }
 	[ -f "$USE_DHCP" ] && [ ! -L "$USE_DHCP" ] && [ "$(stat -c '%u %a %s' "$USE_DHCP")" = "0 600 4" ] &&
 		[ "$(cat "$USE_DHCP")" = off ]
 }

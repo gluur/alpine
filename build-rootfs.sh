@@ -106,6 +106,7 @@ account gluur-drive 8104 "Gluur drive"
 account gluur-net 8105 "Gluur network"
 account gluur-screen 8106 "Gluur screen"
 account gluur-look 8107 "Gluur look"
+account gluur-acme 8108 "Gluur ACME"
 grep -q '^root:\*:' "$root/etc/shadow" || die "root is not locked"
 
 cp -R "$top/rootfs/." "$root/"

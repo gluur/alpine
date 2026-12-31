@@ -1,17 +1,19 @@
 # Gluur on Alpine Linux
 
-It is a part of [Gluur](https://gluur.github.io), open source software to see and
-control a computer from a browser.
+The system around the server on a [Gluur](https://gluur.github.io) device. Gluur is open source
+software to see and control a computer from a browser. This page is for developers. To use a device,
+follow the [documentation](https://gluur.github.io/docs/).
 
 > [!WARNING]
 > This is a test version.
 
-An Alpine Linux 3.25 userland (OpenRC, musl) for Gluur on Sophgo SG2002
-NanoKVM boards (Cube, Lite, PCIe). It takes the place of the vendor's Buildroot
-userland and works with our Linux 7.3, our 5.10.276 and the vendor's 5.10.4.
+This is an Alpine Linux 3.25 userland (OpenRC, musl) for the NanoKVM Cube, Lite and PCIe, which have the
+chip SG2002 of Sophgo. It takes the place of the vendor's Buildroot
+userland and needs our Linux 7.3: older kernels, such as 5.10, do not show the
+GPIO lines under the names that `board` looks for.
 
 It also builds for 32-bit ARM, for the JetKVM and the Luckfox PicoKVM (Rockchip
-RV1106). That was not tried on a device yet, see "Boards with the RV1106".
+RV1106), see [Boards with the RV1106](#boards-with-the-rv1106).
 
 - `tools/devmem.c`: register access, which Alpine's BusyBox does not have
 - `tools/card.c`: the mark for the boot loader, new partitions, the guard and the watchdog
@@ -73,7 +75,7 @@ the configuration partition write them:
 Anything else in `root-password`, a link, another mode or no file means: no
 password. The hash is checked here again, whoever wrote it.
 
-`/usr/lib/gluur/system-changed` applies these files, `authorized_keys`, `time`, `time-dhcp` and `clock`, see "Clock", and the two of "The USB drive", and returns 0 if that worked.
+`/usr/lib/gluur/system-changed` applies these files, `authorized_keys`, `time`, `time-dhcp` and `clock`, see [Clock](#clock), and the two of [the USB drive](#the-usb-drive), and returns 0 if that worked.
 The server runs it after a change, and once when it starts. It hands the work to
 `system-apply serve`, which `gluur-ssh` and init start, because programs that the
 server starts become children of the server, and `sshd` must outlive it.
@@ -141,7 +143,7 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
 
     ntp on
     server time.example.org
-    server 192.168.1.1:123
+    server 192.0.2.1:123
 
 - The first line is `ntp on` or `ntp off`. Up to four lines `server NAME` can follow:
   a name, an IPv4 or an IPv6 address. A name and an IPv4 address can have a port.
@@ -149,12 +151,13 @@ The server writes `/var/lib/gluur/state/system/time` (owner root, mode 0600) and
   file that is not exactly like this, and then the log says so.
 - `ntpd` starts again only if something changed.
 - The time servers that the router gives (DHCP option 42) are used too, unless the file
-  `time-dhcp` in the same folder says `off`; `on` is the same as no file. It is a file of
+  `time-dhcp` in the same folder says `off`. Without that file they are used only if `time`
+  names no server: who chose servers before there was `time-dhcp` keeps exactly those. It is a file of
   its own, so that an older version still reads `time`. They come after those in
   `time` and before `pool.ntp.org`, at most four in all. Only numbers of IPv4 addresses
   are taken, from `/run/gluur-net/ntp`, which `udhcpc.script` writes, or the server when it
   manages the network. A change there counts within a few seconds.
-- `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.168.1.1"`, goes
+- `NTPD_OPTS` in `/var/lib/gluur/gluur.conf`, such as `NTPD_OPTS="-p 192.0.2.1"`, goes
   before the servers in the file. `ntp off` goes before both.
 
 `/run/gluur-time` says how it is, for the page. Every user can read it, and it is always
@@ -178,7 +181,7 @@ version and before 2100. `ntp off` does not matter here.
 
 ## The USB drive
 
-With our boot file the whole card can be a USB drive for the computer on the cable, see the
+With our boot loader the whole card can be a USB drive for the computer on the cable, see the
 [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive).
 The page asks for it with two files in `/var/lib/gluur/state/system`:
 
@@ -187,8 +190,9 @@ The page asks for it with two files in `/var/lib/gluur/state/system`:
 | `usb-drive-minutes` | `0`, `1`, `5`, `15` or `60`: after so long without use the drive closes, `0` for never. It goes into the mark on the card, as `gluur_page_idle` |
 | `usb-drive-now` | `open`: the boot loader is asked for the drive, and the device restarts. Not while an update is written, waits for the next start, or is on trial. A file left over at a start does nothing |
 
-`/run/gluur-usb-drive` says `minutes N`. It is there only if the boot file and the card can
-open the drive. Nothing is erased.
+`/run/gluur-usb-drive` says `minutes N`. It is there only if the boot loader and the card can
+open the drive. Opening it erases nothing, but the computer can read and change everything
+on the card, and so take over the device.
 
 ## Services
 
@@ -257,12 +261,65 @@ becomes administrator.** A new image makes the partition anew.
 
 Only root may look into `/var/lib/gluur/state`; each part of the server gets its own folder in it.
 
-`/boot` is mounted read-only. Only `start_ssh_once` is removed there.
+`/boot` is mounted read-only. Only `start_ssh_once` is removed there, and what a [factory reset](#factory-reset) erases.
 
 **Whoever has the card has the device.** The card is not encrypted. Another computer
 can read the users, the hashes, the key of the certificate, the Wi-Fi password and
 the SSH host keys on it, and change the system. Before you give a card or a device
 away, erase the whole card: writing the image again leaves old data behind it.
+
+## Factory reset
+
+It erases all settings and users of the device. There are two ways to ask for it:
+
+- in the web page, as an administrator with the password
+- with an empty file `factory-reset` on the first partition of the card or on the volume `GLUUR`, where `gluur.toml` goes. Capitals do
+  not matter, and `factory-reset.txt` works too, because Windows hides the end of a name. A device with an eMMC also takes it from a
+  card with the name `GLUUR`.
+
+> [!WARNING]
+> After a reset **the first person who opens the page becomes the administrator**. To be sure that this is you, put a
+> `gluur.toml` with `[admin]` next to the file: the reset comes first, then the import, and only then the network.
+
+**If only the password is lost, do not reset the device.** `gluur.toml` with `[admin]` alone gives a new password and keeps everything else.
+
+| Erased | Stays |
+|---|---|
+| Users, passwords, login codes, passkeys, tokens | Both systems, and which of them starts |
+| SSH: the switch, all keys, the host keys, root's password | The boot loader and its settings |
+| Network, Wi-Fi, name of the device, time servers, the stored time, the time after which the USB drive closes | Images and all other files in `/data`. Only the page can erase the images too |
+| All certificates and their keys | The list of update keys that ended, `versions/retired` |
+| Installed updates of the server: the one in the system runs again | What was found out about the board, and random numbers for the next start |
+| Start logs, `gluur.conf`, and anything else in `/var/lib/gluur` | `no-hw-pins` and `no-wifi` on the first partition |
+| On the first partition: `authorized_keys`, `sshd_config`, `start_ssh_once`, `hostname`, `hostname.prefix`, `eth.mac`, `ethmac`, `eth.nodhcp`, `resolv.conf`, `usb-drive` | |
+
+A reset wins over a wish for the USB drive that waits: the drive does not open. But if both files, `usb-drive` and `factory-reset`, are on the
+first partition when the device starts, the boot loader opens the drive first, and the reset comes at the start after that.
+
+A key that was built into the image is gone too: otherwise its owner could still log in to the device of somebody else.
+
+Files are deleted and not overwritten, so somebody with the right tools may still find old data. To give a device away, erase the whole card before you write a new image to it, or keep the card.
+Whoever has the card in the hand, or the computer at the USB port while the card is open as a USB drive, can ask for a reset with the file.
+They could already read all settings and make themselves administrator before.
+
+How it works: `factory-reset` and `reset.sh`.
+
+1. The server writes `erase` or `erase images` to `/var/lib/gluur/state/system/factory-reset` (owner root, mode 0600) and runs
+   `system-changed`. The system notes its version beside it and restarts the device 2 seconds later. While an update is written, waits for
+   its start or is on trial, it deletes the wish and returns an error, because another system might start next. A file on the card
+   becomes the same wish at the start. It is removed first, and the partition is mounted again to look. If the file is still there, nothing is
+   erased, because each start would do it again.
+2. At the next start `state` runs `factory-reset start`, right after it mounted the partition and before anything reads a setting. **One step
+   decides: the whole folder `state` gets the name `state.old`.** Before it everything is there, after it nothing of it is used any more.
+   Just before that step the file `/var/lib/gluur/boot-not-erased` is made. Without it there is no reset.
+3. The rest is erased, then `state.old`, and the wish in it last. If the power goes, the next start sees `state.old` and goes on.
+4. `boot-not-erased` goes when the settings on the first partition are really gone. If they cannot be erased, for example because that
+   partition is damaged, the device is as new all the same and the file stays. While it is there, **no setting on the first partition
+   counts**, no key either, except `no-hw-pins` and `no-wifi`. Each start tries to erase them again. A new owner's own files in the list above go too then.
+
+A wish counts only for the version that took it. Another one is deleted. `/run/gluur-factory-reset` has the line `possible` if the page can offer
+the reset: not without the partition for settings, and not if `gluur.conf` puts the settings or versions in another folder. A second line `unfinished` is there as long as `boot-not-erased`. The start log and
+the serial port have lines with `factory reset:`.
 
 ## Two systems, the guard and the watchdog
 
@@ -426,6 +483,7 @@ None is needed for normal use.
 | `no-hw-pins` | `board` leaves GPIO A23, A25 and B3 and the pin selects of the first two alone, see `HARDWARE.md`; also if `/boot` cannot be mounted |
 | `no-wifi` | no Wi-Fi driver is loaded |
 | `usb-drive` | the boot loader opens the card as a USB drive, once, and removes the file. See the [page of the image](https://github.com/gluur/gluur/blob/main/images/nanokvm/README.md#the-sd-card-as-a-usb-drive) |
+| `factory-reset` | erases all settings, once, see [Factory reset](#factory-reset) |
 | `eth.nodhcp`, `resolv.conf` | fixed address and name servers, for the time that the server does not manage the network |
 
 ## Configuration partition
@@ -449,7 +507,7 @@ start, before network, SSH and server:
 4. It checks and applies what is in `STATE/system`. This happens at every start,
    with or without the partition, so it does not matter where a power cut comes:
    `hostname` goes before `/boot/hostname`. `gluur-ssh` reads `ssh`,
-   `authorized_keys` and `root-password`, see "Login", and `gluur-time` reads `time`.
+   `authorized_keys` and `root-password`, see [Login](#login), and `gluur-time` reads `time`.
 
 A missing, damaged, full or read-only partition does not stop the start. The
 start log has lines with `settings:`, never with a value.
@@ -502,8 +560,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - It listens on IPv4 only (`gluur_listen=0.0.0.0:443`). `[::]:443` takes IPv6 too, but
   with IPv6 there is often no NAT, so the page can then be reached from the internet
   unless the router blocks that, also before there is an administrator.
-- It defines the USB device for the host. `gluur_usb_id` is empty in this archive, and the build of the image puts the number
-  in. **Without a number the host sees no keyboard, mouse and drive.**
+- It defines the USB device for the host. Its settings are in `/etc/conf.d/gluur`.
 - The server manages the network. `gluur-eth` only runs `net-guard`: if the server's
   network process is not there for a minute, Ethernet starts with `eth`, that is
   with DHCP or `/boot/eth.nodhcp`. So SSH works also when the server does not
@@ -514,13 +571,13 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 - **The first person who opens the page becomes the administrator**, unless
   `gluur.toml` on the configuration partition has `[admin]`. The owner has to do that
   at once, on a trusted network. With a mistake in that file nobody can, see
-  "Configuration partition".
+  [Configuration partition](#configuration-partition).
 - The small display shows the address and the state. A press on the button of the
   device wakes it and goes to the next page. `board` lets the display out of reset
   and loads its I2C bus, `/dev/i2c-5`.
 - Its roles have users and groups without shell and password: `gluur-web` 8101,
   `gluur-video` 8102, `gluur-input` 8103, `gluur-drive` 8104, `gluur-net` 8105,
-  `gluur-screen` 8106, `gluur-look` 8107.
+  `gluur-screen` 8106, `gluur-look` 8107, `gluur-acme` 8108.
 
 ## For an SD card image
 
@@ -529,7 +586,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 | Partition (MBR) | File system | Contents |
 |---|---|---|
 | 1, active, type 0x0C | FAT16 | `fip.bin`, `uEnv.txt`, `ver`, `manifest.txt`, optional `authorized_keys` and the flag files above |
-| 2 and 7 | squashfs | system a and b: this archive with the files under "Build" |
+| 2 and 7 | squashfs | system a and b: this archive with the files under [Build](#build) |
 | 3 | FAT16 `GLUUR` | settings, 16 MB |
 | 4 | | extended partition, from 305 MiB. The tables of partitions 5 to 9 are in its first 20 KB, 4 KB for each |
 | 5 and 6 | | kernel a and b |
@@ -544,7 +601,8 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Different from the stock system
 
 - The server is ours. Nothing of Sipeed's application is in the archive.
-- The data partition is ext4 and not exFAT, and is never shown to the host.
+- The data partition is ext4 and not exFAT. The host sees it only when the whole card is
+  open as a [USB drive](#the-usb-drive), while this system does not run.
 - Holding the button does not reset any password.
 - SSH is off unless it was switched on. Root has no fixed password: it is the
   one of the first administrator, or there is none.
@@ -558,6 +616,7 @@ The server is one program, `/usr/bin/gluur`, which `gluur/gluur` adds.
 ## Tests
 
     tests/lint.sh                       # shellcheck
+    tests/reset/run.sh                  # the factory reset, with the power cut before each step; needs only BusyBox
     tests/make-root.sh DIR              # x86-64 root for the next five
     ROOT=DIR tests/services/run.sh      # scripts, beside upstream's own
     ROOT=DIR tests/login/run.sh         # root's password and SSH, with the real sshd and ssh
